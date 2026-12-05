@@ -16,6 +16,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from test_issue126_slicei1_native_scoreform_29x6 import WORK, _manifest, _publish
 
 from meridian.diagnostics import default_diagnostics_dependencies
 from meridian.publication_authorization import (
@@ -31,9 +32,10 @@ from meridian.report_menu_execution import (
 from meridian.teacher_report import TeacherReportPreview
 from scripts.installed_benchmark_helpers import (
     _ITEM as GRADE_ITEM,
+)
+from scripts.installed_benchmark_helpers import (
     setup_installed_benchmark_records,
 )
-from test_issue126_slicei1_native_scoreform_29x6 import WORK, _manifest, _publish
 
 NOW = datetime(2026, 10, 14, 15, tzinfo=UTC)
 
