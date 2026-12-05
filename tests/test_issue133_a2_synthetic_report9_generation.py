@@ -152,9 +152,10 @@ def _install_authorized_source_seams(
         scale=NS(
             scale_id="scale_1",
             scale_revision=1,
-            levels=tuple(NS(level_id=level) for level in (
-                "developing", "approaching", "meeting", "exceeding"
-            )),
+            levels=tuple(
+                NS(level_id=level)
+                for level in ("developing", "approaching", "meeting", "exceeding")
+            ),
         ),
         scale_sha256="c" * 64,
     )
@@ -174,7 +175,7 @@ def _install_authorized_source_seams(
     monkeypatch.setattr(
         current,
         "list_proficiency_scale_ids",
-        lambda *_: tuple(f"scale_{n}" for n in range(scale_count)),
+        lambda *_: tuple(f"scale_{n}" for n in range(1, scale_count + 1)),
     )
     monkeypatch.setattr(
         current, "load_current_proficiency_scale", lambda *_: scale
@@ -209,7 +210,9 @@ def _install_authorized_source_seams(
     return diagnostics, calls
 
 
-def _build(root: Path, diagnostics: DiagnosticsDependencies | None) -> TeacherReportPreview:
+def _build(
+    root: Path, diagnostics: DiagnosticsDependencies | None
+) -> TeacherReportPreview:
     return build_current_benchmark_analysis(
         root,
         class_id="class_1",
