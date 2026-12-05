@@ -23,7 +23,13 @@ from meridian.benchmark_current_analysis import (
 )
 from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import EvidenceItem, NativePointValue, NativeScalarValue
-from meridian.report_menu_execution import _benchmark_item_observations
+from meridian.report_guided_selection import ReportPreparedSelection
+from meridian.report_menu_execution import (
+    LiveReportMenuExecutor,
+    ReportMenuBenchmarkPrerequisiteError,
+    ReportMenuExecutionDependencies,
+    _benchmark_item_observations,
+)
 from meridian.teacher_report import TeacherReportPreview
 
 NOW = datetime(2026, 10, 14, 15, tzinfo=UTC)
@@ -328,4 +334,73 @@ def test_no_current_publication_is_unassessed_not_a_zero(
     assert _metric(preview, "Not assessed") == "29"
     assert _metric(preview, "Students with a valid result") == "0"
     assert calls == ["discover"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def _installed_controller(
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    diagnostics: DiagnosticsDependencies,
+) -> LiveReportMenuExecutor:
+    """Only Core context/currentness discovery is synthetic; executor is real."""
+    context = NS(
+        root=root,
+        class_id="class_1",
+        period=NS(
+            school_year="2026-2027",
+            period_id="mp1",
+            calendar_revision=1,
+        ),
+        identifiers={"grade_item": "grade_1"},
+        report_kind="benchmark_analysis_instructional_response",
+    )
+    monkeypatch.setattr(LiveReportMenuExecutor, "_context", lambda *_: context)
+    monkeypatch.setattr(
+        LiveReportMenuExecutor, "_selection_witness", lambda *_: "unchanged"
+    )
+    return LiveReportMenuExecutor(
+        ReportMenuExecutionDependencies(
+            workspace_resolver=lambda: root,
+            clock=lambda: NOW,
+            diagnostics=diagnostics,
+        )
+    )
+
+
+def test_guided_executor_builds_actual_29_by_six_current_preview_twice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    diagnostics, calls = _install_authorized_source_seams(monkeypatch)
+    executor = _installed_controller(monkeypatch, tmp_path, diagnostics)
+    selection = ReportPreparedSelection(
+        "benchmark_analysis_instructional_response", ()
+    )
+    preview = executor.build(selection)
+    assert _metric(preview, "Students on roster") == "29"
+    assert _metric(preview, "Students tested") == "29"
+    assert calls == [
+        "discover", "authorize", "invoke",
+        "discover", "authorize", "invoke",
+    ]
+    executor.revalidate(selection, preview)
+    assert len(calls) == 9
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_guided_executor_classifies_missing_membership_as_exact_prerequisite(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    diagnostics, calls = _install_authorized_source_seams(
+        monkeypatch, membership=False
+    )
+    executor = _installed_controller(monkeypatch, tmp_path, diagnostics)
+    selection = ReportPreparedSelection(
+        "benchmark_analysis_instructional_response", ()
+    )
+    with pytest.raises(ReportMenuBenchmarkPrerequisiteError) as caught:
+        executor.build(selection)
+    assert "Include a published assessment" in str(caught.value)
+    assert "A ReportingSnapshot is not needed" in str(caught.value)
+    assert isinstance(caught.value.__cause__, CurrentBenchmarkUnavailableError)
+    assert calls == []
     assert list(tmp_path.iterdir()) == []
