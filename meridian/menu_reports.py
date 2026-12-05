@@ -32,6 +32,7 @@ from meridian.report_guided_selection import (
 from meridian.report_live_catalog import LiveReportChoiceCatalog
 from meridian.report_menu_execution import (
     LiveReportMenuExecutor,
+    ReportMenuBenchmarkPrerequisiteError,
     ReportMenuExecutionError,
 )
 from meridian.teacher_navigation_context import TeacherNavigationContext
@@ -315,6 +316,15 @@ def _report_detail(
                 continue
             try:
                 preview = None if on_prepared is None else on_prepared(prepared)
+            except ReportMenuBenchmarkPrerequisiteError as error:
+                write_lines(
+                    output,
+                    "",
+                    str(error),
+                    "No report was generated or saved.",
+                )
+                input_fn("Press Enter to return to this report...")
+                continue
             except (ReportMenuExecutionError, OSError, RuntimeError, ValueError):
                 write_lines(
                     output,
