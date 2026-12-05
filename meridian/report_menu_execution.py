@@ -36,7 +36,10 @@ from meridian.benchmark_analysis import (
     BenchmarkStudentResult,
     compose_benchmark_analysis,
 )
-from meridian.benchmark_current_analysis import build_current_benchmark_analysis
+from meridian.benchmark_current_analysis import (
+    CurrentBenchmarkUnavailableError,
+    build_current_benchmark_analysis,
+)
 from meridian.class_standards_profile import build_current_class_standards_profile
 from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import (
@@ -108,6 +111,51 @@ class ReportMenuSelectionChangedError(ReportMenuExecutionError):
     code = "teacher_reports.selection_changed"
 
 
+
+# Only exact, source-reviewed messages from the current Report 9 builder may
+# cross into teacher output. Unexpected exception text remains private; the
+# original exception is available through chaining for controlled diagnostics.
+_SAFE_BENCHMARK_PREREQUISITES = frozenset(
+    {
+        "Set up evidence access before generating this benchmark report.",
+        "This assessment is no longer an active Grade Item.",
+        "Include a published assessment in this Grade Item and marking "
+        "period before generating Report 9. A ReportingSnapshot is not needed.",
+        "Too many current publications; narrow the assessment first.",
+        "The current publication no longer matches the selected work.",
+        "The assessment membership references an older work revision. "
+        "Review its membership before running Report 9.",
+        "Published evidence names a student absent from the Core roster.",
+        "Conflicting published evidence identities were observed.",
+        "The selected Grade Item uses different proficiency scales. "
+        "Reconcile the scales before generating this report.",
+        "The configured proficiency-scale revision changed.",
+        "Choose one current proficiency scale for the class first.",
+    }
+)
+
+
+class ReportMenuBenchmarkPrerequisiteError(ReportMenuExecutionError):
+    """One audited Report 9 prerequisite, safe to show to the teacher."""
+
+    code = "teacher_reports.benchmark_prerequisite"
+
+    def __init__(self, message: str) -> None:
+        if message not in _SAFE_BENCHMARK_PREREQUISITES:
+            raise ValueError("Unrecognized benchmark prerequisite.")
+        super().__init__(message)
+
+
+def _safe_benchmark_prerequisite(
+    error: CurrentBenchmarkUnavailableError,
+    *,
+    fallback: str,
+) -> ReportMenuExecutionError:
+    message = str(error) if type(error) is CurrentBenchmarkUnavailableError else ""
+    if message in _SAFE_BENCHMARK_PREREQUISITES:
+        return ReportMenuBenchmarkPrerequisiteError(message)
+    return ReportMenuExecutionError(fallback)
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -150,6 +198,14 @@ class LiveReportMenuExecutor:
             after = self._selection_witness(self._context(prepared))
         except ReportMenuExecutionError:
             raise
+        except CurrentBenchmarkUnavailableError as error:
+            fallback = (
+                "The selected report could not be generated from verified current "
+                "records. Refresh the choices and try again."
+            )
+            if prepared.report_kind == "benchmark_analysis_instructional_response":
+                raise _safe_benchmark_prerequisite(error, fallback=fallback) from error
+            raise ReportMenuExecutionError(fallback) from error
         except (OSError, RuntimeError, StopIteration, ValueError) as error:
             raise ReportMenuExecutionError(
                 "The selected report could not be generated from verified current "
@@ -185,6 +241,11 @@ class LiveReportMenuExecutor:
                     )
         except ReportMenuExecutionError:
             raise
+        except CurrentBenchmarkUnavailableError as error:
+            fallback = "The selected report sources could not be revalidated."
+            if prepared.report_kind == "benchmark_analysis_instructional_response":
+                raise _safe_benchmark_prerequisite(error, fallback=fallback) from error
+            raise ReportMenuExecutionError(fallback) from error
         except (OSError, RuntimeError, StopIteration, ValueError) as error:
             raise ReportMenuExecutionError(
                 "The selected report sources could not be revalidated."
