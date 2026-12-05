@@ -28,10 +28,9 @@ from meridian.report_menu_execution import (
     ReportMenuExecutionDependencies,
     ReportMenuExecutionError,
 )
+from meridian.teacher_report import TeacherReportPreview
 from scripts.installed_benchmark_helpers import (
     _ITEM as GRADE_ITEM,
-)
-from scripts.installed_benchmark_helpers import (
     setup_installed_benchmark_records,
 )
 from test_issue126_slicei1_native_scoreform_29x6 import (
@@ -133,8 +132,7 @@ def _executor(
     )
 
 
-def _metric(preview: object, name: str) -> str | None:
-    assert hasattr(preview, "rows")
+def _metric(preview: TeacherReportPreview, name: str) -> str | None:
     matches = [row for row in preview.rows if row.values[2] == name]
     assert len(matches) == 1
     return matches[0].values[3]
