@@ -41,8 +41,13 @@ The **unreleased comparison wheel** is built with `pip wheel` from an
 immutable `git archive` of the exact #133 HEAD, outside the checkout; it
 still has metadata version `0.4.3`, but is **not** described as officially
 released. The runner records its computed wheel SHA-256.
+The seed interpreter only creates disposable virtual environments. A third,
+build-only environment invokes pip with PEP 517 build isolation enabled, so
+`pyproject.toml` controls the build backend requirements (`setuptools>=77`)
+without installing anything into the existing development environment.
+The build log is retained in `receipts/candidate-build.txt`.
 
-There are two **separate** newly created Python virtual environments:
+There are two **separate** newly created test virtual environments:
 `baseline` (official Meridian v0.4.3 wheel) and `candidate`
 (unreleased archived source wheel). Both install the verified official
 Core/ScoreForm wheels and the required third-party dependencies and pytest,
@@ -62,6 +67,7 @@ The script checks the original Git checkout remains unchanged.
 ## Results and interpretation
 
 A4 produces:
+- `receipts/candidate-build.txt`
 - `receipts/baseline-pytest.txt`
 - `receipts/candidate-pytest.txt`
 - `receipts/baseline-freeze.txt`
