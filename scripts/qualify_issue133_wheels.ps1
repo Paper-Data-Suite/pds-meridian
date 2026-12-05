@@ -57,7 +57,7 @@ function New-InstalledEnvironment {
 
 function Invoke-IsolatedTest {
     param([string] $Label, [string] $Interpreter)
-    Write-Host "=== $Label: native Report 9 wheel regression ===" -ForegroundColor Cyan
+    Write-Host "=== ${Label}: native Report 9 wheel regression ===" -ForegroundColor Cyan
     $log = Join-Path $Receipts "$Label-pytest.txt"
     Push-Location $Stage
     try {
