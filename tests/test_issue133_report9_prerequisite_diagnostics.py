@@ -73,7 +73,8 @@ def test_benchmark_save_revalidation_preserves_audited_prerequisite(
     preview = SimpleNamespace(generated_at=NOW, preview_sha256="a" * 64)
     with pytest.raises(ReportMenuBenchmarkPrerequisiteError) as caught:
         LiveReportMenuExecutor().revalidate(
-            BENCHMARK, preview  # type: ignore[arg-type]
+            BENCHMARK,
+            preview,  # type: ignore[arg-type]
         )
     assert str(caught.value) == message
     assert caught.value.__cause__ is failure
