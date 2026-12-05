@@ -33,11 +33,7 @@ from scripts.installed_benchmark_helpers import (
     _ITEM as GRADE_ITEM,
     setup_installed_benchmark_records,
 )
-from test_issue126_slicei1_native_scoreform_29x6 import (
-    WORK,
-    _manifest,
-    _publish,
-)
+from test_issue126_slicei1_native_scoreform_29x6 import WORK, _manifest, _publish
 
 NOW = datetime(2026, 10, 14, 15, tzinfo=UTC)
 
@@ -156,9 +152,7 @@ def test_real_native_core_scoreform_report9_generates_without_snapshot_or_profic
         ref.source_kind != "reporting_snapshot"
         for ref in preview.source_references
     )
-    assert any(
-        ref.source_kind == "publication" for ref in preview.source_references
-    )
+    assert any(ref.source_kind == "publication" for ref in preview.source_references)
     assert executor.build(selection).preview_sha256 == preview.preview_sha256
     executor.revalidate(selection, preview)
     assert _files(root) == original
