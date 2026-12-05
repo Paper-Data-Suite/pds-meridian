@@ -146,7 +146,17 @@ try {
 }
 finally { Pop-Location }
 Expand-Archive -LiteralPath $archive -DestinationPath $SourceDir
-& $SeedPython -m pip wheel --no-deps --no-build-isolation --wheel-dir $CandidateDir $SourceDir
+# A separate frontend venv and PEP 517 build isolation honor pyproject.toml's
+# setuptools>=77 requirement without using or upgrading the seed's setuptools.
+$BuilderDir = Join-Path $RunRoot "builder"
+& $SeedPython -m venv $BuilderDir
+Check "Create disposable wheel builder"
+$BuilderPython = Join-Path $BuilderDir "Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $BuilderPython)) {
+    throw "Missing disposable build interpreter."
+}
+$BuildLog = Join-Path $Receipts "candidate-build.txt"
+& $BuilderPython -m pip --isolated --log $BuildLog wheel --disable-pip-version-check --no-input --no-deps --wheel-dir $CandidateDir $SourceDir
 Check "Build candidate wheel from exported snapshot"
 $built = @(Get-ChildItem -LiteralPath $CandidateDir -Filter "pds_meridian-0.4.3-*.whl")
 if ($built.Count -ne 1) {
