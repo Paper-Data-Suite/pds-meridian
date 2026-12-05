@@ -55,9 +55,7 @@ def _synthetic_attempt(
                     target=NS(
                         target_kind="question",
                         target_id=question_id,
-                        parent_target=NS(
-                            target_kind="attempt", target_id=attempt_id
-                        ),
+                        parent_target=NS(target_kind="attempt", target_id=attempt_id),
                         standard_ids=(STANDARDS[(number - 1) // 3],),
                     ),
                     result_kind="question_correctness",
@@ -92,16 +90,10 @@ def _assessment_rows() -> tuple[EvidenceItem, ...]:
     for index in range(1, 30):
         student_id = f"synthetic_{index:02d}"
         if index == 29:
-            rows.extend(
-                _synthetic_attempt(student_id, "attempt_1", correct=False)
-            )
-            rows.extend(
-                _synthetic_attempt(student_id, "attempt_2", correct=True)
-            )
+            rows.extend(_synthetic_attempt(student_id, "attempt_1", correct=False))
+            rows.extend(_synthetic_attempt(student_id, "attempt_2", correct=True))
         else:
-            rows.extend(
-                _synthetic_attempt(student_id, "attempt_1", correct=True)
-            )
+            rows.extend(_synthetic_attempt(student_id, "attempt_1", correct=True))
     return tuple(rows)
 
 
@@ -126,9 +118,7 @@ def _install_authorized_source_seams(
         )
     )
     grade_item = NS(
-        revision=NS(
-            grade_item_revision=1, title=TITLE, status="active"
-        ),
+        revision=NS(grade_item_revision=1, title=TITLE, status="active"),
         revision_sha256="a" * 64,
     )
     selected = NS(
@@ -183,9 +173,7 @@ def _install_authorized_source_seams(
         "list_proficiency_scale_ids",
         lambda *_: tuple(f"scale_{n}" for n in range(1, scale_count + 1)),
     )
-    monkeypatch.setattr(
-        current, "load_current_proficiency_scale", lambda *_: scale
-    )
+    monkeypatch.setattr(current, "load_current_proficiency_scale", lambda *_: scale)
 
     def discover(_root: Path, _request: object) -> object:
         calls.append("discover")
@@ -252,8 +240,7 @@ def test_29_student_correction_still_generates_current_native_preview(
     assert _metric(preview, "6/6") == "28"  # 29th has unresolved native attempts
     assert any(ref.source_kind == "publication" for ref in preview.source_references)
     assert not any(
-        ref.source_kind == "reporting_snapshot"
-        for ref in preview.source_references
+        ref.source_kind == "reporting_snapshot" for ref in preview.source_references
     )
     assert calls == ["discover", "authorize", "invoke"]
     # No individual proficiency result, ReportingSnapshot, cached projection,
@@ -297,9 +284,9 @@ def test_exact_precondition_failures_block_without_unrelated_writes(
         monkeypatch,
         membership=failure != "no_membership",
         source_revision=2 if failure == "stale_membership" else 1,
-        scale_count=0 if failure == "no_scale" else (
-            2 if failure == "ambiguous_scale" else 1
-        ),
+        scale_count=0
+        if failure == "no_scale"
+        else (2 if failure == "ambiguous_scale" else 1),
     )
     with pytest.raises(CurrentBenchmarkUnavailableError, match=expected):
         _build(tmp_path, diagnostics)
@@ -372,15 +359,17 @@ def test_guided_executor_builds_actual_29_by_six_current_preview_twice(
 ) -> None:
     diagnostics, calls = _install_authorized_source_seams(monkeypatch)
     executor = _installed_controller(monkeypatch, tmp_path, diagnostics)
-    selection = ReportPreparedSelection(
-        "benchmark_analysis_instructional_response", ()
-    )
+    selection = ReportPreparedSelection("benchmark_analysis_instructional_response", ())
     preview = executor.build(selection)
     assert _metric(preview, "Students on roster") == "29"
     assert _metric(preview, "Students tested") == "29"
     assert calls == [
-        "discover", "authorize", "invoke",
-        "discover", "authorize", "invoke",
+        "discover",
+        "authorize",
+        "invoke",
+        "discover",
+        "authorize",
+        "invoke",
     ]
     executor.revalidate(selection, preview)
     assert len(calls) == 9
@@ -390,13 +379,9 @@ def test_guided_executor_builds_actual_29_by_six_current_preview_twice(
 def test_guided_executor_classifies_missing_membership_as_exact_prerequisite(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    diagnostics, calls = _install_authorized_source_seams(
-        monkeypatch, membership=False
-    )
+    diagnostics, calls = _install_authorized_source_seams(monkeypatch, membership=False)
     executor = _installed_controller(monkeypatch, tmp_path, diagnostics)
-    selection = ReportPreparedSelection(
-        "benchmark_analysis_instructional_response", ()
-    )
+    selection = ReportPreparedSelection("benchmark_analysis_instructional_response", ())
     with pytest.raises(ReportMenuBenchmarkPrerequisiteError) as caught:
         executor.build(selection)
     assert "Include a published assessment" in str(caught.value)
