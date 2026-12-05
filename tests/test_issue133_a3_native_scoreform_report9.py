@@ -64,6 +64,7 @@ def _policy(
     *,
     reporting: bool = True,
 ) -> TeacherLocalPublicationAuthorizer:
+    purpose_ids = ("teacher_reporting",) if reporting else ("review_evidence",)
     return TeacherLocalPublicationAuthorizer(
         root,
         "synthetic_issue133_policy",
@@ -72,9 +73,7 @@ def _policy(
             PublicationAuthorizationGrant(
                 class_id=WORK.class_id,
                 operations=("project_evidence", "read_projection_cache"),
-                purpose_ids=(
-                    ("teacher_reporting",) if reporting else ("review_evidence",)
-                ),
+                purpose_ids=purpose_ids,
                 producer_module_ids=("scoreform",),
                 publication_ids=(publication_id,),
                 student_ids=(),
