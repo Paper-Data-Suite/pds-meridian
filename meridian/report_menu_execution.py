@@ -111,7 +111,6 @@ class ReportMenuSelectionChangedError(ReportMenuExecutionError):
     code = "teacher_reports.selection_changed"
 
 
-
 # Only exact, source-reviewed messages from the current Report 9 builder may
 # cross into teacher output. Unexpected exception text remains private; the
 # original exception is available through chaining for controlled diagnostics.
@@ -155,6 +154,7 @@ def _safe_benchmark_prerequisite(
     if message in _SAFE_BENCHMARK_PREREQUISITES:
         return ReportMenuBenchmarkPrerequisiteError(message)
     return ReportMenuExecutionError(fallback)
+
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
