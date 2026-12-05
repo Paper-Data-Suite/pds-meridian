@@ -39,15 +39,15 @@ function Get-PinnedWheel {
 function New-InstalledEnvironment {
     param([string] $Label, [string] $MeridianWheel)
     $directory = Join-Path $RunRoot ("venvs\" + $Label)
-    & $SeedPython -m venv $directory
+    & $SeedPython -m venv $directory | Out-Host
     Check "Create isolated $Label venv"
     $interpreter = Join-Path $directory "Scripts\python.exe"
     if (-not (Test-Path -LiteralPath $interpreter)) {
         throw "Missing isolated Python: $Label."
     }
-    & $interpreter -m pip install --disable-pip-version-check --no-input $CoreWheel $ScoreFormWheel $MeridianWheel pytest
+    & $interpreter -m pip install --disable-pip-version-check --no-input $CoreWheel $ScoreFormWheel $MeridianWheel pytest | Out-Host
     Check "Install $Label wheel composition"
-    & $interpreter -m pip check
+    & $interpreter -m pip check | Out-Host
     Check "$Label dependency integrity"
     $freeze = & $interpreter -m pip freeze
     Check "$Label package inventory"
@@ -63,7 +63,7 @@ function Invoke-IsolatedTest {
     try {
         $lines = & $Interpreter -m pytest -q -ra tests/test_issue133_a3_native_scoreform_report9.py 2>&1
         $status = $LASTEXITCODE
-        $lines | Tee-Object -FilePath $log
+        $lines | Tee-Object -FilePath $log | Out-Host
         return [pscustomobject]@{ name = $Label; exit_code = $status; log = $log }
     }
     finally { Pop-Location }
