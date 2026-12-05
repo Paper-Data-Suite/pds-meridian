@@ -27,10 +27,15 @@ KNOWN_REASONS = (
     "This assessment is no longer an active Grade Item.",
     "Include a published assessment in this Grade Item and marking "
     "period before generating Report 9. A ReportingSnapshot is not needed.",
+    "Too many current publications; narrow the assessment first.",
+    "The current publication no longer matches the selected work.",
     "The assessment membership references an older work revision. "
     "Review its membership before running Report 9.",
+    "Published evidence names a student absent from the Core roster.",
+    "Conflicting published evidence identities were observed.",
     "The selected Grade Item uses different proficiency scales. "
     "Reconcile the scales before generating this report.",
+    "The configured proficiency-scale revision changed.",
     "Choose one current proficiency scale for the class first.",
 )
 
@@ -67,7 +72,9 @@ def test_benchmark_save_revalidation_preserves_audited_prerequisite(
     _stub_live_execution(monkeypatch, failure)
     preview = SimpleNamespace(generated_at=NOW, preview_sha256="a" * 64)
     with pytest.raises(ReportMenuBenchmarkPrerequisiteError) as caught:
-        LiveReportMenuExecutor().revalidate(BENCHMARK, preview)  # type: ignore[arg-type]
+        LiveReportMenuExecutor().revalidate(
+            BENCHMARK, preview  # type: ignore[arg-type]
+        )
     assert str(caught.value) == message
     assert caught.value.__cause__ is failure
 
@@ -105,7 +112,9 @@ def test_known_report9_reason_cannot_leak_through_unrelated_report(
 
 def test_unaudited_message_cannot_be_wrapped_as_public_prerequisite() -> None:
     with pytest.raises(ValueError, match="Unrecognized benchmark prerequisite"):
-        ReportMenuBenchmarkPrerequisiteError("Private student record /teacher/student.csv")
+        ReportMenuBenchmarkPrerequisiteError(
+            "Private student record /teacher/student.csv"
+        )
 
 
 class _Catalog:
@@ -136,6 +145,7 @@ class _ScriptedInput:
 
 def test_real_reports_menu_displays_actionable_prerequisite_not_generic_error() -> None:
     output = StringIO()
+
     def report(_prepared: ReportPreparedSelection) -> None:
         raise ReportMenuBenchmarkPrerequisiteError(KNOWN_REASONS[2])
 
@@ -155,6 +165,7 @@ def test_real_reports_menu_displays_actionable_prerequisite_not_generic_error() 
 
 def test_reports_menu_still_redacts_arbitrary_callback_failure() -> None:
     output = StringIO()
+
     def report(_prepared: ReportPreparedSelection) -> None:
         raise RuntimeError("Private path C:/teacher/secret.json")
 
