@@ -1,0 +1,179 @@
+"""#133 A3: actual Core/ScoreForm publication drives Meridian's current Report 9.
+
+Reuse #126's synthetic 29-student native ScoreForm manifestation and #117's
+public Core/Meridian Grade Item setup. Installed-wheel admission is a separate
+isolated-environment gate; ordinary pytest may import the source checkout.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import os
+import sysconfig
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
+
+import pytest
+
+from meridian.diagnostics import default_diagnostics_dependencies
+from meridian.publication_authorization import (
+    PublicationAuthorizationGrant,
+    TeacherLocalPublicationAuthorizer,
+)
+from meridian.report_guided_selection import ReportOption, ReportPreparedSelection
+from meridian.report_menu_execution import (
+    LiveReportMenuExecutor,
+    ReportMenuExecutionDependencies,
+    ReportMenuExecutionError,
+)
+from scripts.installed_benchmark_helpers import (
+    _ITEM as GRADE_ITEM,
+)
+from scripts.installed_benchmark_helpers import (
+    setup_installed_benchmark_records,
+)
+from test_issue126_slicei1_native_scoreform_29x6 import (
+    WORK,
+    _manifest,
+    _publish,
+)
+
+NOW = datetime(2026, 10, 14, 15, tzinfo=UTC)
+
+
+def _require_installed_origins_when_requested() -> None:
+    """The external wheel harness sets an explicit strict provenance gate."""
+    if os.environ.get("PDS_REQUIRE_INSTALLED_WHEEL_ORIGINS") != "1":
+        return
+    purelib = Path(sysconfig.get_path("purelib")).resolve(strict=True)
+    for name in ("meridian", "pds_core", "scoreform"):
+        module = importlib.import_module(name)
+        path = Path(module.__file__).resolve(strict=True)
+        assert path.is_relative_to(purelib), (
+            f"{name} must resolve from the isolated wheel environment"
+        )
+    assert version("pds-core") == "0.6.7"
+    assert version("scoreform") == "0.13.0"
+    assert version("pds-meridian") == "0.4.3"
+
+
+def _policy(
+    root: Path,
+    publication_id: str,
+    *,
+    reporting: bool = True,
+) -> TeacherLocalPublicationAuthorizer:
+    return TeacherLocalPublicationAuthorizer(
+        root,
+        "synthetic_issue133_policy",
+        "1",
+        (
+            PublicationAuthorizationGrant(
+                class_id=WORK.class_id,
+                operations=("project_evidence", "read_projection_cache"),
+                purpose_ids=(
+                    ("teacher_reporting",) if reporting else ("review_evidence",)
+                ),
+                producer_module_ids=("scoreform",),
+                publication_ids=(publication_id,),
+                student_ids=(),
+            ),
+        ),
+    )
+
+
+def _selection() -> ReportPreparedSelection:
+    return ReportPreparedSelection(
+        "benchmark_analysis_instructional_response",
+        (
+            ("class", ReportOption(WORK.class_id, "Synthetic class")),
+            ("period", ReportOption("mp1", "Marking Period 1")),
+            ("grade_item", ReportOption(GRADE_ITEM, "Synthetic six-question check")),
+        ),
+    )
+
+
+def _files(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture
+def native_report9(tmp_path: Path) -> tuple[Path, str]:
+    _require_installed_origins_when_requested()
+    root = tmp_path / "synthetic_issue133_workspace"
+    root.mkdir()
+    manifest = _manifest()
+    publication_id = _publish(root, manifest)
+    setup_installed_benchmark_records(
+        root, WORK, "Synthetic Six-Question Correction Check"
+    )
+    return root, publication_id
+
+
+def _executor(
+    root: Path, publication_id: str, *, reporting: bool = True
+) -> LiveReportMenuExecutor:
+    diagnostics = default_diagnostics_dependencies(
+        workspace_root=root,
+        authorizer=_policy(root, publication_id, reporting=reporting),
+    )
+    assert diagnostics.producer_registry_state == "available"
+    return LiveReportMenuExecutor(
+        ReportMenuExecutionDependencies(
+            workspace_resolver=lambda: root,
+            clock=lambda: NOW,
+            diagnostics=diagnostics,
+        )
+    )
+
+
+def _metric(preview: object, name: str) -> str | None:
+    assert hasattr(preview, "rows")
+    matches = [row for row in preview.rows if row.values[2] == name]
+    assert len(matches) == 1
+    return matches[0].values[3]
+
+
+def test_real_native_core_scoreform_report9_generates_without_snapshot_or_proficiency(
+    native_report9: tuple[Path, str],
+) -> None:
+    root, publication_id = native_report9
+    executor = _executor(root, publication_id)
+    selection = _selection()
+    original = _files(root)
+
+    preview = executor.build(selection)
+    assert preview.report_kind == "benchmark_analysis_instructional_response"
+    assert _metric(preview, "Students on roster") == "29"
+    assert _metric(preview, "Students tested") == "29"
+    assert _metric(preview, "Students with a valid result") == "29"
+    assert _metric(preview, "Not assessed") == "0"
+    assert _metric(preview, "5/6") == "27"
+    assert all(
+        ref.source_kind != "reporting_snapshot"
+        for ref in preview.source_references
+    )
+    assert any(
+        ref.source_kind == "publication" for ref in preview.source_references
+    )
+    assert executor.build(selection).preview_sha256 == preview.preview_sha256
+    executor.revalidate(selection, preview)
+    assert _files(root) == original
+
+
+def test_unapproved_teacher_reporting_cannot_generate_or_modify_report(
+    native_report9: tuple[Path, str],
+) -> None:
+    root, publication_id = native_report9
+    executor = _executor(root, publication_id, reporting=False)
+    original = _files(root)
+    with pytest.raises(ReportMenuExecutionError) as result:
+        executor.build(_selection())
+    assert "synthetic_issue133_workspace" not in str(result.value)
+    assert _files(root) == original
