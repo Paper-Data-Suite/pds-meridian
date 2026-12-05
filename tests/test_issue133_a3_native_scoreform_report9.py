@@ -149,8 +149,7 @@ def test_real_native_core_scoreform_report9_generates_without_snapshot_or_profic
     assert _metric(preview, "Not assessed") == "0"
     assert _metric(preview, "5/6") == "27"
     assert all(
-        ref.source_kind != "reporting_snapshot"
-        for ref in preview.source_references
+        ref.source_kind != "reporting_snapshot" for ref in preview.source_references
     )
     assert any(ref.source_kind == "publication" for ref in preview.source_references)
     assert executor.build(selection).preview_sha256 == preview.preview_sha256
