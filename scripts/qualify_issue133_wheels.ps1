@@ -1,4 +1,4 @@
-# Meridian #133 A8: wheel-only Report 9 baseline/candidate comparison.
+# Meridian #133 A10: wheel-only Report 9 baseline/candidate comparison.
 # Execute in a fresh process: pwsh -NoProfile -File .\scripts\qualify_issue133_wheels.ps1
 # Does not alter the existing virtualenv, source checkout, or classroom workspace.
 [CmdletBinding()]
@@ -63,7 +63,7 @@ function Invoke-IsolatedTest {
     try {
         $testArgs = @("-q", "-ra", "tests/test_issue133_a3_native_scoreform_report9.py")
         if ($Label -eq "baseline") {
-            $testArgs += @("-k", "not population_review")
+            $testArgs += @("-k", "not population_review and not native_only")
         }
         $lines = & $Interpreter -m pytest @testArgs 2>&1
         $status = $LASTEXITCODE
@@ -100,7 +100,7 @@ try {
 finally { Pop-Location }
 
 $RunRoot = Join-Path $env:LOCALAPPDATA (
-    "PDS-Acceptance\Issue133\A8-" + (Get-Date -Format "yyyyMMdd-HHmmss") +
+    "PDS-Acceptance\Issue133\A10-" + (Get-Date -Format "yyyyMMdd-HHmmss") +
     "-" + $CandidateHead.Substring(0, 8)
 )
 if (Test-Path -LiteralPath $RunRoot) {
@@ -189,7 +189,7 @@ $Candidate = Invoke-IsolatedTest -Label "candidate" -Interpreter $CandidatePytho
 
 $summary = [ordered]@{
     issue = 133
-    gate = "A8"
+    gate = "A10"
     candidate_commit = $CandidateHead
     published_main = $Main
     core_wheel_sha256 = "f2e6cc3ce38683a9eb574782a6f61369be0f237ed4d19dd3e6a3fd55596dd0dd"
@@ -199,7 +199,7 @@ $summary = [ordered]@{
     baseline_exit_code = $Baseline.exit_code
     candidate_exit_code = $Candidate.exit_code
 }
-$receiptFile = Join-Path $Receipts "A8-Summary.json"
+$receiptFile = Join-Path $Receipts "A10-Summary.json"
 $summary | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $receiptFile -Encoding utf8
 
 Push-Location $Repo
@@ -214,7 +214,7 @@ try {
 finally { Pop-Location }
 
 Write-Host ""
-Write-Host "=== ISSUE #133 A8 RESULTS ===" -ForegroundColor Cyan
+Write-Host "=== ISSUE #133 A10 RESULTS ===" -ForegroundColor Cyan
 Write-Host "Source commit: $CandidateHead"
 Write-Host "Unreleased candidate wheel SHA-256: $CandidateDigest"
 Write-Host "Published baseline test exit: $($Baseline.exit_code)"
@@ -223,4 +223,4 @@ Write-Host "Receipt: $receiptFile"
 if ($Baseline.exit_code -ne 0 -or $Candidate.exit_code -ne 0) {
     throw "One or both isolated wheel compositions failed; inspect test receipts."
 }
-Write-Host "MERIDIAN #133 A8 TWO-COMPOSITION INSTALLED WHEEL PASS" -ForegroundColor Green
+Write-Host "MERIDIAN #133 A10 TWO-COMPOSITION INSTALLED WHEEL PASS" -ForegroundColor Green

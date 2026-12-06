@@ -270,8 +270,6 @@ def test_item_observer_exposes_separate_134_statistical_gap() -> None:
     (
         ("no_membership", "Include a published assessment"),
         ("stale_membership", "older work revision"),
-        ("no_scale", "Choose one current proficiency scale"),
-        ("ambiguous_scale", "Choose one current proficiency scale"),
     ),
 )
 def test_exact_precondition_failures_block_without_unrelated_writes(
@@ -284,9 +282,6 @@ def test_exact_precondition_failures_block_without_unrelated_writes(
         monkeypatch,
         membership=failure != "no_membership",
         source_revision=2 if failure == "stale_membership" else 1,
-        scale_count=0
-        if failure == "no_scale"
-        else (2 if failure == "ambiguous_scale" else 1),
     )
     with pytest.raises(CurrentBenchmarkUnavailableError, match=expected):
         _build(tmp_path, diagnostics)
@@ -294,6 +289,26 @@ def test_exact_precondition_failures_block_without_unrelated_writes(
         assert calls == []  # Never discover a publisher for excluded work.
     if failure == "stale_membership":
         assert calls == ["discover", "authorize"]  # No adapter invocation.
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("scale_count", (0, 2))
+def test_native_analysis_without_unique_scale(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scale_count: int
+) -> None:
+    diagnostics, calls = _install_authorized_source_seams(
+        monkeypatch, scale_count=scale_count
+    )
+    preview = _build(tmp_path, diagnostics)
+    assert _metric(preview, "Proficiency analysis") == "Not available"
+    assert _metric(preview, "Students tested") == "29"
+    assert _metric(preview, "Students with a valid result") == "29"
+    assert _metric(preview, "6/6") == "28"
+    assert not any(
+        ref.source_kind == "proficiency_scale" for ref in preview.source_references
+    )
+    assert not any(row.values[2] == "meeting" for row in preview.rows)
+    assert calls == ["discover", "authorize", "invoke"]
     assert list(tmp_path.iterdir()) == []
 
 

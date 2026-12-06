@@ -44,6 +44,7 @@ from meridian.ingestion import (
 )
 from meridian.proficiency_mapping import ProficiencyScaleReference
 from meridian.proficiency_mapping_storage import (
+    StoredProficiencyScale,
     list_proficiency_scale_ids,
     load_current_proficiency_scale,
     load_proficiency_scale_revision,
@@ -403,6 +404,7 @@ def build_current_benchmark_analysis(
             "The selected Grade Item uses different proficiency scales. "
             "Reconcile the scales before generating this report."
         )
+    scale: StoredProficiencyScale | None
     if scale_refs:
         scale_ref = next(iter(scale_refs))
         scale = load_proficiency_scale_revision(
@@ -419,25 +421,27 @@ def build_current_benchmark_analysis(
             if (existing := load_current_proficiency_scale(root, class_id, scale_id))
             is not None
         )
-        if len(available) != 1:
-            raise CurrentBenchmarkUnavailableError(
-                "Choose one current proficiency scale for the class first."
+        # Without selected proficiency results there is no authoritative
+        # scale to reconcile. Native observations remain usable. Never choose
+        # among multiple scales or invent proficiency from native scores.
+        scale = available[0] if len(available) == 1 else None
+    levels: tuple[str, ...] | None = None
+    if scale is not None:
+        sources.append(
+            TeacherReportSourceReference(
+                "proficiency_scale",
+                f"{scale.scale.scale_id}:{scale.scale.scale_revision}",
+                scale.scale_sha256,
             )
-        scale = available[0]
-    sources.append(
-        TeacherReportSourceReference(
-            "proficiency_scale",
-            f"{scale.scale.scale_id}:{scale.scale.scale_revision}",
-            scale.scale_sha256,
         )
-    )
+        levels = tuple(level.level_id for level in scale.scale.levels)
     return compose_benchmark_analysis(
         class_id=class_id,
         target_period=target_period,
         calendar_revision=calendar_revision,
         assessment_id=grade_item_id,
         assessment_title=grade_item.revision.title,
-        proficiency_levels=tuple(level.level_id for level in scale.scale.levels),
+        proficiency_levels=levels,
         students=_student_results(named_students, observed, level_by_student),
         standards=tuple(standard_observations),
         items=item_observer(observed),

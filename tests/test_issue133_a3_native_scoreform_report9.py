@@ -335,3 +335,93 @@ def test_population_review_all_published_students_excluded(
     assert not any(row.values[1] == "Native score distribution" for row in preview.rows)
     executor.revalidate(approved, preview)
     assert _files(root) == original
+
+
+def test_native_only_no_scale_report(tmp_path: Path) -> None:
+    """Native publication, no proficiency configuration or selected results."""
+    from meridian.teacher_report_render import render_teacher_report
+
+    _require_installed_origins_when_requested()
+    root = tmp_path / "synthetic_no_scale"
+    root.mkdir()
+    publication_id = _publish(root, _manifest())
+    setup_installed_benchmark_records(
+        root, WORK, "Synthetic Native Only", configure_scale=False
+    )
+    original = _files(root)
+    executor = _executor(root, publication_id)
+    preview = executor.build(_selection())
+    assert _metric(preview, "Proficiency analysis") == "Not available"
+    assert _metric(preview, "Students tested") == "29"
+    assert _metric(preview, "Students with a valid result") == "29"
+    assert _metric(preview, "5/6") == "27"
+    assert not any(
+        ref.source_kind == "proficiency_scale" for ref in preview.source_references
+    )
+    assert any(row.values[2] == "Difficult item" for row in preview.rows)
+    for format_name in ("markdown", "csv", "tsv", "json"):
+        rendered = render_teacher_report(preview, format_name)
+        assert b"Proficiency analysis" in rendered
+        assert b"Not available" in rendered
+    executor.revalidate(_selection(), preview)
+    assert _files(root) == original
+
+
+def test_population_review_without_scale_matches_a9(tmp_path: Path) -> None:
+    """Real native history, one departure, one new student, no scale."""
+    from pds_core.academic_catalog import rebuild_academic_catalog
+    from pds_core.classes import load_class_roster, write_class_roster
+
+    from meridian.benchmark_plan_authoring import (
+        BenchmarkTeacherAnnotations,
+        compose_teacher_benchmark_plan,
+    )
+    from meridian.report_menu_execution import ReportMenuPopulationReviewRequired
+
+    _require_installed_origins_when_requested()
+    root = tmp_path / "synthetic_population_no_scale"
+    root.mkdir()
+    publication_id = _publish(root, _manifest())
+    setup_installed_benchmark_records(
+        root, WORK, "Synthetic A9", configure_scale=False
+    )
+    roster = load_class_roster(root, WORK.class_id)
+    departed = roster.students[-1]
+    new_student = replace(
+        departed, student_id="new_synthetic_student", last_name="New"
+    )
+    updated = replace(roster, students=(*roster.students[:-1], new_student))
+    write_class_roster(root, updated, overwrite=True)
+    rebuild_academic_catalog(root)
+    original = _files(root)
+    executor = _executor(root, publication_id)
+
+    with pytest.raises(ReportMenuPopulationReviewRequired) as caught:
+        executor.build(_selection())
+    review = caught.value.review
+    assert review.roster_count == 29
+    assert review.matched_count == 28
+    assert review.unmatched_student_ids == (departed.student_id,)
+    prepared = replace(_selection(), population_review_sha256=review.basis_sha256)
+
+    preview = executor.build(prepared)
+    assert _metric(preview, "Proficiency analysis") == "Not available"
+    assert _metric(preview, "Reporting population") == "Current class roster"
+    assert _metric(preview, "Students on roster") == "29"
+    assert _metric(preview, "Students tested") == "28"
+    assert _metric(preview, "Students with a valid result") == "28"
+    assert _metric(preview, "Not assessed") == "1"
+    assert _metric(preview, "Published students outside roster (excluded)") == "1"
+    assert _metric(preview, "5/6") == "26"
+    executor.revalidate(prepared, preview)
+
+    # Teacher planning can preserve native-only data without inventing levels.
+    drafted = compose_teacher_benchmark_plan(
+        preview,
+        BenchmarkTeacherAnnotations(interpretation="Synthetic review"),
+        roster_student_ids=tuple(student.student_id for student in updated.students),
+    )
+    assert _metric(drafted, "Proficiency analysis") == "Not available"
+    assert _metric(drafted, "Published students outside roster (excluded)") == "1"
+    assert drafted.source_references == preview.source_references
+    assert _files(root) == original
