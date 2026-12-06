@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -11,11 +12,13 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO / "scripts"))
+_PRE_ISSUE133 = "082dab1e6fa2958aaf901cf5d58d748d8051cd8b"
 
 from issue123_navigation_audit import (  # noqa: E402
     BASE_COMMIT,
     CONTROLLERS,
     REPORT_SCOPES,
+    REVIEWED_ISSUE133_BLOBS,
     REVIEWED_RUFF_0161_BLOBS,
     ROUTES,
     SNAPSHOT_PATH,
@@ -43,8 +46,54 @@ def test_h2_ruff_0161_review_accepts_only_two_exact_source_blobs() -> None:
         "meridian/report_guided_selection.py": guided_blob,
         "meridian/report_live_catalog.py": catalog_blob,
     }
+    # Verify the original formatting admission against its preserved Git tree,
+    # not against a later, separately reviewed functional revision.
     for path, expected_blob in REVIEWED_RUFF_0161_BLOBS.items():
+        raw = subprocess.check_output(
+            ["git", "show", f"{_PRE_ISSUE133}:{path}"],
+            cwd=_REPO,
+        )
+        assert git_blob_sha(raw) == expected_blob
+        if path not in REVIEWED_ISSUE133_BLOBS:
+            assert git_blob_sha((_REPO / path).read_bytes()) == expected_blob
+
+
+def test_issue133_review_admits_only_exact_population_review_sources() -> None:
+    assert REVIEWED_ISSUE133_BLOBS == {
+        "meridian/menu_reports.py": "3e277a7d7e3fe5edd1feb3fd7465f9ed5a3f142f",
+        "meridian/report_guided_selection.py": "b92b841413e8d994cbb433fc6ae58cf6fd94fd75",
+    }
+    for path, expected_blob in REVIEWED_ISSUE133_BLOBS.items():
         assert git_blob_sha((_REPO / path).read_bytes()) == expected_blob
+
+
+def test_issue133_prompt_review_keeps_existing_choices_and_adds_no_raw_id() -> None:
+    from issue123_navigation_audit import _source_prompt_keys
+
+    path = "meridian/menu_reports.py"
+    before = subprocess.check_output(
+        ["git", "show", f"{_PRE_ISSUE133}:{path}"],
+        cwd=_REPO,
+    )
+    old = _source_prompt_keys(path, before)
+    new = _source_prompt_keys(path, (_REPO / path).read_bytes())
+    assert not (old - new)
+    assert new - old == Counter(
+        {
+            ("_review_population", "read_choice", None): 1,
+            ("_review_population", "input_fn", "Press Enter to return..."): 1,
+            ("_report_detail", "input_fn", "Press Enter to return to this report..."): 1,
+        }
+    )
+
+    path = "meridian/report_guided_selection.py"
+    before = subprocess.check_output(
+        ["git", "show", f"{_PRE_ISSUE133}:{path}"],
+        cwd=_REPO,
+    )
+    assert _source_prompt_keys(path, before) == _source_prompt_keys(
+        path, (_REPO / path).read_bytes()
+    )
 
 
 def test_slice1_exact_operation_inventory_covers_all_eight_menus() -> None:
