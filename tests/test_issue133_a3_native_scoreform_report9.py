@@ -169,3 +169,37 @@ def test_unapproved_teacher_reporting_cannot_generate_or_modify_report(
         executor.build(_selection())
     assert "synthetic_issue133_workspace" not in str(result.value)
     assert _files(root) == original
+
+
+def test_native_report9_blocks_evidence_outside_current_roster(
+    native_report9: tuple[Path, str],
+) -> None:
+    """Reproduce A5 with an immutable publication and a changed Core roster."""
+    from dataclasses import replace
+
+    from pds_core.academic_catalog import rebuild_academic_catalog
+    from pds_core.classes import load_class_roster, write_class_roster
+
+    from meridian.benchmark_current_analysis import CurrentBenchmarkUnavailableError
+    from meridian.report_menu_execution import ReportMenuBenchmarkPrerequisiteError
+
+    root, publication_id = native_report9
+    roster = load_class_roster(root, WORK.class_id)
+    assert len(roster.students) == 29
+    # Only the disposable synthetic roster changes; the publication is retained.
+    write_class_roster(
+        root, replace(roster, students=roster.students[:-1]), overwrite=True
+    )
+    rebuild_academic_catalog(root)
+    executor = _executor(root, publication_id)
+    original = _files(root)
+
+    with pytest.raises(ReportMenuBenchmarkPrerequisiteError) as result:
+        executor.build(_selection())
+
+    assert str(result.value) == (
+        "Published evidence names a student absent from the Core roster."
+    )
+    assert type(result.value.__cause__) is CurrentBenchmarkUnavailableError
+    assert result.value.code == "teacher_reports.benchmark_prerequisite"
+    assert _files(root) == original
