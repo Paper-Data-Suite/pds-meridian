@@ -59,9 +59,10 @@ def test_h2_ruff_0161_review_accepts_only_two_exact_source_blobs() -> None:
 
 
 def test_issue133_review_admits_only_exact_population_review_sources() -> None:
+    guided_blob = "b92b841413e8d994cbb433fc6ae58cf6fd94fd75"
     assert REVIEWED_ISSUE133_BLOBS == {
         "meridian/menu_reports.py": "3e277a7d7e3fe5edd1feb3fd7465f9ed5a3f142f",
-        "meridian/report_guided_selection.py": "b92b841413e8d994cbb433fc6ae58cf6fd94fd75",
+        "meridian/report_guided_selection.py": guided_blob,
     }
     for path, expected_blob in REVIEWED_ISSUE133_BLOBS.items():
         assert git_blob_sha((_REPO / path).read_bytes()) == expected_blob
@@ -78,11 +79,12 @@ def test_issue133_prompt_review_keeps_existing_choices_and_adds_no_raw_id() -> N
     old = _source_prompt_keys(path, before)
     new = _source_prompt_keys(path, (_REPO / path).read_bytes())
     assert not (old - new)
+    return_prompt = "Press Enter to return to this report..."
     assert new - old == Counter(
         {
             ("_review_population", "read_choice", None): 1,
             ("_review_population", "input_fn", "Press Enter to return..."): 1,
-            ("_report_detail", "input_fn", "Press Enter to return to this report..."): 1,
+            ("_report_detail", "input_fn", return_prompt): 1,
         }
     )
 
