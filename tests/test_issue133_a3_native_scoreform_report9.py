@@ -382,14 +382,10 @@ def test_population_review_without_scale_matches_a9(tmp_path: Path) -> None:
     root = tmp_path / "synthetic_population_no_scale"
     root.mkdir()
     publication_id = _publish(root, _manifest())
-    setup_installed_benchmark_records(
-        root, WORK, "Synthetic A9", configure_scale=False
-    )
+    setup_installed_benchmark_records(root, WORK, "Synthetic A9", configure_scale=False)
     roster = load_class_roster(root, WORK.class_id)
     departed = roster.students[-1]
-    new_student = replace(
-        departed, student_id="new_synthetic_student", last_name="New"
-    )
+    new_student = replace(departed, student_id="new_synthetic_student", last_name="New")
     updated = replace(roster, students=(*roster.students[:-1], new_student))
     write_class_roster(root, updated, overwrite=True)
     rebuild_academic_catalog(root)
