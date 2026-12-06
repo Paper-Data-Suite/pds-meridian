@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Final, TextIO
 
@@ -32,7 +33,9 @@ from meridian.report_guided_selection import (
 from meridian.report_live_catalog import LiveReportChoiceCatalog
 from meridian.report_menu_execution import (
     LiveReportMenuExecutor,
+    ReportMenuBenchmarkPrerequisiteError,
     ReportMenuExecutionError,
+    ReportMenuPopulationReviewRequired,
 )
 from meridian.teacher_navigation_context import TeacherNavigationContext
 from meridian.teacher_report import TeacherReportPreview
@@ -214,6 +217,54 @@ def _save_copy(
     input_fn("Press Enter to return to the preview...")
 
 
+def _review_population(
+    error: ReportMenuPopulationReviewRequired,
+    prepared: ReportPreparedSelection,
+    *,
+    input_fn: InputFunction,
+    output: TextIO,
+    clear_fn: ClearFunction,
+) -> ReportPreparedSelection | None:
+    """Review every authorized unmatched identity; never infer enrollment."""
+    review = error.review
+    clear_fn()
+    print_menu_header(output, "Review assessment population")
+    for scope, option in prepared.choices:
+        print(f"{scope.replace('_', ' ').title()}: {option.display}", file=output)
+    write_lines(
+        output,
+        f"Current roster: {review.roster_count}",
+        f"Published students on roster: {review.matched_count}",
+        f"Published students outside roster: {len(review.unmatched_student_ids)}",
+        "",
+        "These identities are not on the current roster. Review them locally.",
+        "Their enrollment history is not verified by Core.",
+        "Confirm only if every listed identity is a legitimate exclusion.",
+        "If any identity is unknown or misattributed, return to review the",
+        "roster or producer results. No evidence will be deleted.",
+        "",
+    )
+    # Bound the local review. Refuse rather than hide part of the set.
+    if len(review.unmatched_student_ids) > 50:
+        write_lines(output, "Too many identities for review. No report generated.")
+        input_fn("Press Enter to return...")
+        return None
+    for student_id in review.unmatched_student_ids:
+        print(f"  Student ID: {ascii(student_id)}", file=output)
+    write_lines(
+        output,
+        "",
+        "1. Confirm all exclusions and generate a current-roster report",
+        "B. Cancel and review roster or producer results",
+        "M. Main Menu   Q. Quit",
+    )
+    choice = read_choice(input_fn)
+    navigation = parse_navigation_choice(choice)
+    if navigation is NavigationChoice.BACK or choice != "1":
+        return None
+    return replace(prepared, population_review_sha256=review.basis_sha256)
+
+
 def _report_detail(
     *,
     index: int,
@@ -314,14 +365,46 @@ def _report_detail(
                 input_fn("Press Enter to return to this report...")
                 continue
             try:
-                preview = None if on_prepared is None else on_prepared(prepared)
+                try:
+                    preview = None if on_prepared is None else on_prepared(prepared)
+                except ReportMenuPopulationReviewRequired as error:
+                    if on_prepared is None or index != 8:
+                        raise
+                    reviewed = _review_population(
+                        error,
+                        prepared,
+                        input_fn=input_fn,
+                        output=output,
+                        clear_fn=clear_fn,
+                    )
+                    if reviewed is None:
+                        continue
+                    prepared = reviewed
+                    preview = on_prepared(prepared)
+            except ReportMenuBenchmarkPrerequisiteError as error:
+                write_lines(
+                    output,
+                    "",
+                    str(error),
+                    "No report was generated or saved.",
+                )
+                input_fn("Press Enter to return to this report...")
+                continue
             except (ReportMenuExecutionError, OSError, RuntimeError, ValueError):
+                remedy = (
+                    "Refresh the assessment and roster choices, or return."
+                    if index == 8
+                    else (
+                        "Refresh the choices, choose another exact checkpoint, "
+                        "or return to report selection."
+                    )
+                )
                 write_lines(
                     output,
                     "",
                     "The report could not be generated from verified current records.",
-                    "Refresh the choices, choose another exact checkpoint, or return",
-                    "to report selection. No report was saved.",
+                    remedy,
+                    "No report was saved.",
                 )
                 input_fn("Press Enter to return to this report...")
                 continue

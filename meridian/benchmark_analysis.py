@@ -362,7 +362,7 @@ def compose_benchmark_analysis(
     calendar_revision: int,
     assessment_id: str,
     assessment_title: str,
-    proficiency_levels: tuple[str, ...],
+    proficiency_levels: tuple[str, ...] | None,
     students: tuple[BenchmarkStudentResult, ...],
     source_references: tuple[TeacherReportSourceReference, ...],
     generated_at: datetime,
@@ -372,16 +372,23 @@ def compose_benchmark_analysis(
     responses: tuple[InstructionalResponse, ...] = (),
     follow_up: TargetedInstructionResult | None = None,
     teacher_interpretation: str = "",
+    excluded_student_count: int | None = None,
 ) -> TeacherReportPreview:
-    """Compose the four-section planner from explicit, already-authorized facts."""
+    """Compose the planner from explicit, already-authorized facts.
+
+    None means proficiency is unavailable; an empty configured scale is invalid.
+    Selected proficiency must still belong to an actual configured scale.
+    """
     assessment_id = _identifier(assessment_id, "assessment_id")
     assessment_title = _text(assessment_title, "assessment_title")
-    levels = tuple(
-        _identifier(item, "proficiency_levels") for item in proficiency_levels
+    levels = (
+        tuple(_identifier(item, "proficiency_levels") for item in proficiency_levels)
+        if proficiency_levels is not None
+        else ()
     )
     if len(set(levels)) != len(levels):
         raise BenchmarkAnalysisError("proficiency_levels must be unique.")
-    if not levels:
+    if proficiency_levels is not None and not levels:
         raise BenchmarkAnalysisError("proficiency_levels must not be empty.")
     ordered_students = tuple(sorted(students, key=lambda item: item.student_id))
     if len({item.student_id for item in ordered_students}) != len(ordered_students):
@@ -456,6 +463,34 @@ def compose_benchmark_analysis(
         None,
         "Canonical assessment identity",
     )
+    if excluded_student_count is not None:
+        if type(excluded_student_count) is not int or excluded_student_count < 0:
+            raise BenchmarkAnalysisError("Invalid excluded student count.")
+        add(
+            "1. Assessment Data",
+            "Population",
+            "Reporting population",
+            "Current class roster",
+            None,
+            "Current instructional scope; not the historical assessment cohort",
+        )
+        add(
+            "1. Assessment Data",
+            "Population",
+            "Published students outside roster (excluded)",
+            str(excluded_student_count),
+            f"published={tested + excluded_student_count}",
+            "Teacher-reviewed exclusions; historical evidence preserved",
+            authored=excluded_student_count > 0,
+        )
+        add(
+            "1. Assessment Data",
+            "Population",
+            "Published students on roster",
+            str(tested),
+            f"published={tested + excluded_student_count}",
+            "Distinct students with authorized evidence in the current roster",
+        )
     for metric, count, denominator in (
         ("Students on roster", roster, None),
         ("Students expected", expected, f"roster={roster}"),
@@ -494,6 +529,15 @@ def compose_benchmark_analysis(
             str(count),
             denominator,
             "Distinct count; missing values are not zero",
+        )
+    if proficiency_levels is None:
+        add(
+            "1. Assessment Data",
+            "Configured proficiency",
+            "Proficiency analysis",
+            "Not available",
+            None,
+            "No unique current scale; native evidence is not a proficiency judgment",
         )
     for level in levels:
         members = tuple(
@@ -658,6 +702,23 @@ def compose_benchmark_analysis(
             authored=True,
         )
 
+    population_summary = (
+        (
+            "Reporting population: current class roster; "
+            f"{excluded_student_count} published student(s) outside the roster "
+            "excluded; historical evidence preserved.",
+        )
+        if excluded_student_count is not None
+        else ()
+    )
+    proficiency_summary = (
+        (
+            "Proficiency analysis unavailable: no unique current scale. "
+            "Native assessment evidence is reported without inferred levels.",
+        )
+        if proficiency_levels is None
+        else ()
+    )
     diagnostics = (
         TeacherReportDiagnostic(
             "benchmark_analysis.noncausal_follow_up",
@@ -682,6 +743,8 @@ def compose_benchmark_analysis(
         generated_at=generated_at,
         summary=(
             f"Assessment: {assessment_title} ({assessment_id}).",
+            *population_summary,
+            *proficiency_summary,
             (
                 f"Roster: {roster}; expected: {expected}; tested: {tested}; "
                 f"valid results: {valid}."

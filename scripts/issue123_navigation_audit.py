@@ -77,6 +77,14 @@ REVIEWED_RUFF_0161_BLOBS: Final[dict[str, str]] = {
     "meridian/report_live_catalog.py": "6108b70e66587a210fb41b2bf70a12e16c66d5ac",
 }
 
+# #133: exact A10-qualified Report 9 population-review sources.
+# Keep the original inventory and #125 formatting-only review intact.
+# The new menu accepts a numbered confirmation or navigation, never a raw ID.
+REVIEWED_ISSUE133_BLOBS: Final[dict[str, str]] = {
+    "meridian/menu_reports.py": "3e277a7d7e3fe5edd1feb3fd7465f9ed5a3f142f",
+    "meridian/report_guided_selection.py": "b92b841413e8d994cbb433fc6ae58cf6fd94fd75",
+}
+
 # Category is the TARGET DISPOSITION of the existing route, not a claim it is
 # guided today. "advanced" means its current manual implementation must be
 # explicitly segregated; the issue may still require a new routine equivalent.
@@ -466,6 +474,9 @@ def verify_sources(root: Path) -> None:
         current = current_path.read_bytes()
         if git_blob_sha(original) != expected:
             mismatches.append(f"historical source changed: {rel}")
+        elif git_blob_sha(current) == REVIEWED_ISSUE133_BLOBS.get(rel):
+            # An exact reviewed functional change, not a new historical baseline.
+            continue
         elif current != original and rel not in REVIEWED_COMPOSITION_PATHS:
             if git_blob_sha(current) != REVIEWED_RUFF_0161_BLOBS.get(rel):
                 mismatches.append(f"unreviewed live source drift: {rel}")

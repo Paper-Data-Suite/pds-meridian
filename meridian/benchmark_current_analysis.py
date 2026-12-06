@@ -8,7 +8,10 @@ path does not persist a projection cache or alter a student's academic state.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -41,6 +44,7 @@ from meridian.ingestion import (
 )
 from meridian.proficiency_mapping import ProficiencyScaleReference
 from meridian.proficiency_mapping_storage import (
+    StoredProficiencyScale,
     list_proficiency_scale_ids,
     load_current_proficiency_scale,
     load_proficiency_scale_revision,
@@ -62,6 +66,31 @@ class CurrentBenchmarkUnavailableError(RuntimeError):
     """Current assessment data could not safely support the selected report."""
 
     code = "benchmark.current_unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkPopulationReview:
+    """Transient authorized review, not a verified enrollment history."""
+
+    basis_sha256: str
+    roster_count: int
+    matched_count: int
+    unmatched_student_ids: tuple[str, ...]
+
+
+class BenchmarkPopulationReviewRequired(CurrentBenchmarkUnavailableError):
+    """The current-roster population needs explicit review."""
+
+    def __init__(self, review: BenchmarkPopulationReview) -> None:
+        super().__init__(
+            "Published evidence names a student absent from the Core roster."
+        )
+        self.review = review
+
+
+def _population_digest(value: object) -> str:
+    encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _native_result(item: EvidenceItem) -> bool:
@@ -139,6 +168,7 @@ def build_current_benchmark_analysis(
     generated_at: datetime,
     diagnostics: DiagnosticsDependencies | None,
     item_observer: ItemObserver,
+    population_review_sha256: str | None = None,
 ) -> TeacherReportPreview:
     """Build a read-only report from current academic authorities, no checkpoint.
 
@@ -189,7 +219,7 @@ def build_current_benchmark_analysis(
         )
     ]
     by_student: dict[str, dict[str, EvidenceItem]] = {}
-    all_items: list[EvidenceItem] = []
+    seen_items: dict[str, EvidenceItem] = {}
     for membership in memberships:
         work = membership.decision.work_reference.work
         sources.append(
@@ -258,33 +288,68 @@ def build_current_benchmark_analysis(
                 producer_profile=prepared.producer_profile,
             )
             for item in inventory.items:
-                all_items.append(item)
-                subject = item.subject
-                if subject is None:
-                    # Shared Concord group results must not be assigned to
-                    # individual students without an explicit supported link.
-                    continue
-                if subject.student_id not in roster_ids:
-                    raise CurrentBenchmarkUnavailableError(
-                        "Published evidence names a student absent from the "
-                        "Core roster."
-                    )
-                per_student = by_student.setdefault(subject.student_id, {})
-                previous = per_student.get(item.item_id)
+                previous = seen_items.get(item.item_id)
                 if previous is not None and previous != item:
                     raise CurrentBenchmarkUnavailableError(
                         "Conflicting published evidence identities were observed."
                     )
-                per_student[item.item_id] = item
+                seen_items[item.item_id] = item
+                subject = item.subject
+                if subject is not None:
+                    per_student = by_student.setdefault(subject.student_id, {})
+                    per_student[item.item_id] = item
+    unmatched = tuple(sorted(by_student.keys() - roster_ids))
+    matched = len(by_student.keys() & roster_ids)
+    # Bind the exact population and display names, not unrelated optional fields.
+    roster_digest = _population_digest(named_students)
+    sources.append(
+        TeacherReportSourceReference("current_roster", class_id, roster_digest)
+    )
+    review = BenchmarkPopulationReview(
+        _population_digest(
+            (
+                str(root),
+                class_id,
+                target_period.school_year,
+                target_period.period_id,
+                calendar_revision,
+                grade_item_id,
+                roster_digest,
+                sorted(
+                    (ref.source_kind, ref.source_id, ref.source_sha256)
+                    for ref in sources
+                ),
+                unmatched,
+            )
+        ),
+        len(roster_ids),
+        matched,
+        unmatched,
+    )
+    if population_review_sha256 is not None:
+        if not unmatched or population_review_sha256 != review.basis_sha256:
+            raise CurrentBenchmarkUnavailableError(
+                "The reviewed assessment population changed. Review it again."
+            )
+    elif unmatched:
+        raise BenchmarkPopulationReviewRequired(review)
+    if unmatched:
+        sources.append(
+            TeacherReportSourceReference(
+                "benchmark_population_review", grade_item_id, review.basis_sha256
+            )
+        )
     observed = {
         student_id: tuple(items[key] for key in sorted(items))
         for student_id, items in by_student.items()
+        if student_id in roster_ids
     }
     standards = tuple(
         sorted(
             {
                 standard_id
-                for item in all_items
+                for items in observed.values()
+                for item in items
                 for standard_id in item.target.standard_ids
             }
         )
@@ -339,6 +404,7 @@ def build_current_benchmark_analysis(
             "The selected Grade Item uses different proficiency scales. "
             "Reconcile the scales before generating this report."
         )
+    scale: StoredProficiencyScale | None
     if scale_refs:
         scale_ref = next(iter(scale_refs))
         scale = load_proficiency_scale_revision(
@@ -355,34 +421,39 @@ def build_current_benchmark_analysis(
             if (existing := load_current_proficiency_scale(root, class_id, scale_id))
             is not None
         )
-        if len(available) != 1:
-            raise CurrentBenchmarkUnavailableError(
-                "Choose one current proficiency scale for the class first."
+        # Without selected proficiency results there is no authoritative
+        # scale to reconcile. Native observations remain usable. Never choose
+        # among multiple scales or invent proficiency from native scores.
+        scale = available[0] if len(available) == 1 else None
+    levels: tuple[str, ...] | None = None
+    if scale is not None:
+        sources.append(
+            TeacherReportSourceReference(
+                "proficiency_scale",
+                f"{scale.scale.scale_id}:{scale.scale.scale_revision}",
+                scale.scale_sha256,
             )
-        scale = available[0]
-    sources.append(
-        TeacherReportSourceReference(
-            "proficiency_scale",
-            f"{scale.scale.scale_id}:{scale.scale.scale_revision}",
-            scale.scale_sha256,
         )
-    )
+        levels = tuple(level.level_id for level in scale.scale.levels)
     return compose_benchmark_analysis(
         class_id=class_id,
         target_period=target_period,
         calendar_revision=calendar_revision,
         assessment_id=grade_item_id,
         assessment_title=grade_item.revision.title,
-        proficiency_levels=tuple(level.level_id for level in scale.scale.levels),
+        proficiency_levels=levels,
         students=_student_results(named_students, observed, level_by_student),
         standards=tuple(standard_observations),
         items=item_observer(observed),
         source_references=tuple(sources),
         generated_at=generated_at,
+        excluded_student_count=len(unmatched),
     )
 
 
 __all__ = (
+    "BenchmarkPopulationReview",
+    "BenchmarkPopulationReviewRequired",
     "CurrentBenchmarkUnavailableError",
     "build_current_benchmark_analysis",
 )

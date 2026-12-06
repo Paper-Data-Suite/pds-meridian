@@ -67,7 +67,7 @@ _ITEM = "installed_benchmark_assessment"
 
 
 def setup_installed_benchmark_records(
-    workspace: Path, work: ModuleWorkRef, title: str
+    workspace: Path, work: ModuleWorkRef, title: str, *, configure_scale: bool = True
 ) -> None:
     """Persist and select authentic Core calendar and Meridian Grade Item state."""
     write_class_metadata(
@@ -161,38 +161,42 @@ def setup_installed_benchmark_records(
         1,
         expected_current_membership_revision=None,
     )
-    # Report 9 requires one configured current class scale, but it never
-    # manufactures student proficiency judgments from native producer results.
-    write_proficiency_scale_revision(
-        workspace,
-        ProficiencyScale(
-            schema_version=PROFICIENCY_SCALE_SCHEMA_VERSION,
-            record_type=PROFICIENCY_SCALE_RECORD_TYPE,
-            class_id=work.class_id,
-            scale_id="course_proficiency",
-            scale_revision=1,
-            supersedes_revision=None,
-            title="Installed benchmark proficiency scale",
-            description="Teacher-configured synthetic classroom levels.",
-            levels=(
-                ProficiencyLevel("developing", 1, "Developing", "Early evidence."),
-                ProficiencyLevel("approaching", 2, "Approaching", "Partial evidence."),
-                ProficiencyLevel("meeting", 3, "Meeting", "Meets the standard."),
-                ProficiencyLevel("exceeding", 4, "Exceeding", "Extends the standard."),
+    # Configure only when the synthetic scenario calls for a scale.
+    if configure_scale:
+        write_proficiency_scale_revision(
+            workspace,
+            ProficiencyScale(
+                schema_version=PROFICIENCY_SCALE_SCHEMA_VERSION,
+                record_type=PROFICIENCY_SCALE_RECORD_TYPE,
+                class_id=work.class_id,
+                scale_id="course_proficiency",
+                scale_revision=1,
+                supersedes_revision=None,
+                title="Installed benchmark proficiency scale",
+                description="Teacher-configured synthetic classroom levels.",
+                levels=(
+                    ProficiencyLevel("developing", 1, "Developing", "Early evidence."),
+                    ProficiencyLevel(
+                        "approaching", 2, "Approaching", "Partial evidence."
+                    ),
+                    ProficiencyLevel("meeting", 3, "Meeting", "Meets the standard."),
+                    ProficiencyLevel(
+                        "exceeding", 4, "Exceeding", "Extends the standard."
+                    ),
+                ),
+                proficiency_threshold_level_id="meeting",
+                actor=MappingActor("teacher", "issue117_teacher"),
+                rationale=None,
+                revised_at=_NOW,
             ),
-            proficiency_threshold_level_id="meeting",
-            actor=MappingActor("teacher", "issue117_teacher"),
-            rationale=None,
-            revised_at=_NOW,
-        ),
-    )
-    select_proficiency_scale_revision(
-        workspace,
-        work.class_id,
-        "course_proficiency",
-        1,
-        expected_current_scale_revision=None,
-    )
+        )
+        select_proficiency_scale_revision(
+            workspace,
+            work.class_id,
+            "course_proficiency",
+            1,
+            expected_current_scale_revision=None,
+        )
     # The catalog is disposable; rebuild after academic metadata changes.
     rebuild_academic_catalog(workspace)
 
