@@ -229,6 +229,8 @@ def _review_population(
     review = error.review
     clear_fn()
     print_menu_header(output, "Review assessment population")
+    for scope, option in prepared.choices:
+        print(f"{scope.replace('_', ' ').title()}: {option.display}", file=output)
     write_lines(
         output,
         f"Current roster: {review.roster_count}",
@@ -392,7 +394,10 @@ def _report_detail(
                 remedy = (
                     "Refresh the assessment and roster choices, or return."
                     if index == 8
-                    else "Refresh the choices, choose another exact checkpoint, or return"
+                    else (
+                        "Refresh the choices, choose another exact checkpoint, "
+                        "or return to report selection."
+                    )
                 )
                 write_lines(
                     output,

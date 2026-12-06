@@ -299,6 +299,7 @@ def build_current_benchmark_analysis(
                     per_student[item.item_id] = item
     unmatched = tuple(sorted(by_student.keys() - roster_ids))
     matched = len(by_student.keys() & roster_ids)
+    # Bind the exact population and display names, not unrelated optional fields.
     roster_digest = _population_digest(named_students)
     sources.append(
         TeacherReportSourceReference("current_roster", class_id, roster_digest)

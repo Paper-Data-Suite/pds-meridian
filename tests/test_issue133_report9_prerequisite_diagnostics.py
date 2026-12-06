@@ -32,6 +32,7 @@ KNOWN_REASONS = (
     "The assessment membership references an older work revision. "
     "Review its membership before running Report 9.",
     "Published evidence names a student absent from the Core roster.",
+    "The reviewed assessment population changed. Review it again.",
     "Conflicting published evidence identities were observed.",
     "The selected Grade Item uses different proficiency scales. "
     "Reconcile the scales before generating this report.",

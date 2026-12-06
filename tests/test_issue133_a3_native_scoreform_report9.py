@@ -172,14 +172,17 @@ def test_unapproved_teacher_reporting_cannot_generate_or_modify_report(
     assert _files(root) == original
 
 
-def test_native_report9_blocks_evidence_outside_current_roster(
+def test_population_review_native_report9(
     native_report9: tuple[Path, str],
 ) -> None:
     """Reproduce A5 with an immutable publication and a changed Core roster."""
+    from io import StringIO
+
     from pds_core.academic_catalog import rebuild_academic_catalog
     from pds_core.classes import load_class_roster, write_class_roster
 
     from meridian.benchmark_current_analysis import BenchmarkPopulationReviewRequired
+    from meridian.menu_reports import _review_population
     from meridian.report_menu_execution import ReportMenuPopulationReviewRequired
     from meridian.teacher_report_render import render_teacher_report
 
@@ -204,7 +207,28 @@ def test_native_report9_blocks_evidence_outside_current_roster(
     assert review.unmatched_student_ids == (roster.students[-1].student_id,)
     assert _files(root) == original
 
-    approved = replace(_selection(), population_review_sha256=review.basis_sha256)
+    output = StringIO()
+    assert (
+        _review_population(
+            result.value,
+            _selection(),
+            input_fn=lambda _: "b",
+            output=output,
+            clear_fn=lambda: None,
+        )
+        is None
+    )
+    assert review.unmatched_student_ids[0] in output.getvalue()
+    assert _files(root) == original
+    approved = _review_population(
+        result.value,
+        _selection(),
+        input_fn=lambda _: "1",
+        output=output,
+        clear_fn=lambda: None,
+    )
+    assert approved is not None
+    assert approved.population_review_sha256 == review.basis_sha256
     preview = executor.build(approved)
     assert _metric(preview, "Students on roster") == "28"
     assert _metric(preview, "Students tested") == "28"
@@ -212,7 +236,18 @@ def test_native_report9_blocks_evidence_outside_current_roster(
     assert _metric(preview, "Published students outside roster (excluded)") == "1"
     assert _metric(preview, "Published students on roster") == "28"
     assert _metric(preview, "Reporting population") == "Current class roster"
+    item_rows = [row for row in preview.rows if row.values[2] == "Difficult item"]
+    assert item_rows
+    assert all(
+        "valid_item_responses=26;" in (row.values[4] or "") for row in item_rows
+    )
     executor.revalidate(approved, preview)
+    assert _files(root) == original
+
+    # Existing producer authorization is still mandatory after review.
+    denied = _executor(root, publication_id, reporting=False)
+    with pytest.raises(ReportMenuExecutionError):
+        denied.build(approved)
     assert _files(root) == original
 
     for format_name in ("markdown", "csv", "tsv", "json"):
@@ -231,3 +266,76 @@ def test_native_report9_blocks_evidence_outside_current_roster(
     with pytest.raises(ReportMenuExecutionError):
         executor.revalidate(approved, preview)
     assert _files(root) == changed
+
+
+def test_native_report9_unapproved_roster_discrepancy_blocks_both_compositions(
+    native_report9: tuple[Path, str],
+) -> None:
+    """The same real publication/roster mismatch blocks without review."""
+    from pds_core.academic_catalog import rebuild_academic_catalog
+    from pds_core.classes import load_class_roster, write_class_roster
+
+    from meridian.benchmark_current_analysis import CurrentBenchmarkUnavailableError
+
+    root, publication_id = native_report9
+    roster = load_class_roster(root, WORK.class_id)
+    write_class_roster(
+        root, replace(roster, students=roster.students[:-1]), overwrite=True
+    )
+    rebuild_academic_catalog(root)
+    original = _files(root)
+    with pytest.raises(ReportMenuExecutionError) as caught:
+        _executor(root, publication_id).build(_selection())
+    cause = caught.value.__cause__
+    assert isinstance(cause, CurrentBenchmarkUnavailableError)
+    assert str(cause) == (
+        "Published evidence names a student absent from the Core roster."
+    )
+    assert _files(root) == original
+
+
+def test_population_review_all_published_students_excluded(
+    native_report9: tuple[Path, str],
+) -> None:
+    """A new roster member is not assigned zero or historical evidence."""
+    from pds_core.academic_catalog import rebuild_academic_catalog
+    from pds_core.classes import write_class_roster
+    from pds_core.rosters import create_roster
+
+    from meridian.report_menu_execution import ReportMenuPopulationReviewRequired
+
+    root, publication_id = native_report9
+    roster = create_roster(
+        WORK.class_id,
+        (
+            {
+                "student_id": "new_synthetic_student",
+                "first_name": "Synthetic",
+                "last_name": "New",
+                "period": "1",
+            },
+        ),
+    )
+    write_class_roster(root, roster, overwrite=True)
+    rebuild_academic_catalog(root)
+    original = _files(root)
+    executor = _executor(root, publication_id)
+    with pytest.raises(ReportMenuPopulationReviewRequired) as caught:
+        executor.build(_selection())
+    review = caught.value.review
+    assert review.roster_count == 1
+    assert review.matched_count == 0
+    assert len(review.unmatched_student_ids) == 29
+    approved = replace(_selection(), population_review_sha256=review.basis_sha256)
+    preview = executor.build(approved)
+    assert _metric(preview, "Students on roster") == "1"
+    assert _metric(preview, "Students tested") == "0"
+    assert _metric(preview, "Students with a valid result") == "0"
+    assert _metric(preview, "Not assessed") == "1"
+    assert _metric(preview, "Published students outside roster (excluded)") == "29"
+    assert not any(row.values[2] == "Difficult item" for row in preview.rows)
+    assert not any(
+        row.values[1] == "Native score distribution" for row in preview.rows
+    )
+    executor.revalidate(approved, preview)
+    assert _files(root) == original

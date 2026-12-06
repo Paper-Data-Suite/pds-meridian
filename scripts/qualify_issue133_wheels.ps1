@@ -63,7 +63,7 @@ function Invoke-IsolatedTest {
     try {
         $testArgs = @("-q", "-ra", "tests/test_issue133_a3_native_scoreform_report9.py")
         if ($Label -eq "baseline") {
-            $testArgs += @("-k", "not blocks_evidence_outside_current_roster")
+            $testArgs += @("-k", "not population_review")
         }
         $lines = & $Interpreter -m pytest @testArgs 2>&1
         $status = $LASTEXITCODE
