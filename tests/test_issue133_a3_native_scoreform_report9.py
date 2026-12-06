@@ -11,6 +11,7 @@ import hashlib
 import importlib
 import os
 import sysconfig
+from dataclasses import replace
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -175,13 +176,12 @@ def test_native_report9_blocks_evidence_outside_current_roster(
     native_report9: tuple[Path, str],
 ) -> None:
     """Reproduce A5 with an immutable publication and a changed Core roster."""
-    from dataclasses import replace
-
     from pds_core.academic_catalog import rebuild_academic_catalog
     from pds_core.classes import load_class_roster, write_class_roster
 
-    from meridian.benchmark_current_analysis import CurrentBenchmarkUnavailableError
-    from meridian.report_menu_execution import ReportMenuBenchmarkPrerequisiteError
+    from meridian.benchmark_current_analysis import BenchmarkPopulationReviewRequired
+    from meridian.report_menu_execution import ReportMenuPopulationReviewRequired
+    from meridian.teacher_report_render import render_teacher_report
 
     root, publication_id = native_report9
     roster = load_class_roster(root, WORK.class_id)
@@ -194,12 +194,40 @@ def test_native_report9_blocks_evidence_outside_current_roster(
     executor = _executor(root, publication_id)
     original = _files(root)
 
-    with pytest.raises(ReportMenuBenchmarkPrerequisiteError) as result:
+    with pytest.raises(ReportMenuPopulationReviewRequired) as result:
         executor.build(_selection())
 
-    assert str(result.value) == (
-        "Published evidence names a student absent from the Core roster."
-    )
-    assert type(result.value.__cause__) is CurrentBenchmarkUnavailableError
-    assert result.value.code == "teacher_reports.benchmark_prerequisite"
+    assert type(result.value.__cause__) is BenchmarkPopulationReviewRequired
+    review = result.value.review
+    assert review.roster_count == 28
+    assert review.matched_count == 28
+    assert review.unmatched_student_ids == (roster.students[-1].student_id,)
     assert _files(root) == original
+
+    approved = replace(_selection(), population_review_sha256=review.basis_sha256)
+    preview = executor.build(approved)
+    assert _metric(preview, "Students on roster") == "28"
+    assert _metric(preview, "Students tested") == "28"
+    assert _metric(preview, "5/6") == "26"
+    assert _metric(preview, "Published students outside roster (excluded)") == "1"
+    assert _metric(preview, "Published students on roster") == "28"
+    assert _metric(preview, "Reporting population") == "Current class roster"
+    executor.revalidate(approved, preview)
+    assert _files(root) == original
+
+    for format_name in ("markdown", "csv", "tsv", "json"):
+        rendered = render_teacher_report(preview, format_name)
+        assert b"Current class roster" in rendered
+        assert roster.students[-1].student_id.encode() not in rendered
+
+    # Same count, different membership must not reuse a reviewed exclusion.
+    write_class_roster(
+        root, replace(roster, students=roster.students[1:]), overwrite=True
+    )
+    rebuild_academic_catalog(root)
+    changed = _files(root)
+    with pytest.raises(ReportMenuExecutionError):
+        executor.build(approved)
+    with pytest.raises(ReportMenuExecutionError):
+        executor.revalidate(approved, preview)
+    assert _files(root) == changed

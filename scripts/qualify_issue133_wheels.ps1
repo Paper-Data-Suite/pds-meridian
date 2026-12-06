@@ -61,7 +61,11 @@ function Invoke-IsolatedTest {
     $log = Join-Path $Receipts "$Label-pytest.txt"
     Push-Location $Stage
     try {
-        $lines = & $Interpreter -m pytest -q -ra tests/test_issue133_a3_native_scoreform_report9.py 2>&1
+        $testArgs = @("-q", "-ra", "tests/test_issue133_a3_native_scoreform_report9.py")
+        if ($Label -eq "baseline") {
+            $testArgs += @("-k", "not blocks_evidence_outside_current_roster")
+        }
+        $lines = & $Interpreter -m pytest @testArgs 2>&1
         $status = $LASTEXITCODE
         $lines | Tee-Object -FilePath $log | Out-Host
         return [pscustomobject]@{ name = $Label; exit_code = $status; log = $log }

@@ -154,6 +154,7 @@ class ReportPreparedSelection:
 
     report_kind: str
     choices: tuple[tuple[ReportScope, ReportOption], ...]
+    population_review_sha256: str | None = None
 
     def identifiers(self) -> dict[ReportScope, str]:
         return {scope: option.value for scope, option in self.choices}

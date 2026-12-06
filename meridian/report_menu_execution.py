@@ -37,6 +37,8 @@ from meridian.benchmark_analysis import (
     compose_benchmark_analysis,
 )
 from meridian.benchmark_current_analysis import (
+    BenchmarkPopulationReview,
+    BenchmarkPopulationReviewRequired,
     CurrentBenchmarkUnavailableError,
     build_current_benchmark_analysis,
 )
@@ -105,6 +107,18 @@ class ReportMenuExecutionError(RuntimeError):
     code = "teacher_reports.execution_failed"
 
 
+class ReportMenuPopulationReviewRequired(ReportMenuExecutionError):
+    """Authorized local review is required before current-roster reporting."""
+
+    code = "teacher_reports.population_review_required"
+
+    def __init__(self, review: BenchmarkPopulationReview) -> None:
+        super().__init__(
+            "Published evidence names a student absent from the Core roster."
+        )
+        self.review = review
+
+
 class ReportMenuSelectionChangedError(ReportMenuExecutionError):
     """A material guided selector moved while a report was generated."""
 
@@ -125,6 +139,7 @@ _SAFE_BENCHMARK_PREREQUISITES = frozenset(
         "The assessment membership references an older work revision. "
         "Review its membership before running Report 9.",
         "Published evidence names a student absent from the Core roster.",
+        "The reviewed assessment population changed. Review it again.",
         "Conflicting published evidence identities were observed.",
         "The selected Grade Item uses different proficiency scales. "
         "Reconcile the scales before generating this report.",
@@ -174,6 +189,7 @@ class _Context:
     period: CatalogAcademicPeriod
     identifiers: dict[ReportScope, str]
     report_kind: str
+    population_review_sha256: str | None = None
 
 
 @dataclass(slots=True)
@@ -198,6 +214,13 @@ class LiveReportMenuExecutor:
             after = self._selection_witness(self._context(prepared))
         except ReportMenuExecutionError:
             raise
+        except BenchmarkPopulationReviewRequired as error:
+            if prepared.report_kind == "benchmark_analysis_instructional_response":
+                raise ReportMenuPopulationReviewRequired(error.review) from error
+            raise ReportMenuExecutionError(
+                "The selected report could not be generated from verified "
+                "current records."
+            ) from error
         except CurrentBenchmarkUnavailableError as error:
             fallback = (
                 "The selected report could not be generated from verified current "
@@ -292,7 +315,14 @@ class LiveReportMenuExecutor:
                 "The selected marking period is no longer available. Refresh the "
                 "choices."
             )
-        return _Context(root, class_id, periods[0], identifiers, prepared.report_kind)
+        return _Context(
+            root,
+            class_id,
+            periods[0],
+            identifiers,
+            prepared.report_kind,
+            prepared.population_review_sha256,
+        )
 
     def _build(
         self,
@@ -380,6 +410,9 @@ class LiveReportMenuExecutor:
                 generated_at=generated_at,
                 diagnostics=self.dependencies.diagnostics,
                 item_observer=_benchmark_item_observations,
+                population_review_sha256=getattr(
+                    context, "population_review_sha256", None
+                ),
             )
         raise ReportMenuExecutionError("The selected report family is unsupported.")
 
@@ -855,7 +888,10 @@ class LiveReportMenuExecutor:
             if item.class_id == context.class_id
         )
         pieces.append(_file_sha256(folder.metadata_path))
-        if "student" in context.identifiers:
+        if (
+            "student" in context.identifiers
+            or context.report_kind == "benchmark_analysis_instructional_response"
+        ):
             pieces.append(_file_sha256(folder.roster_path))
         grade_item_id = context.identifiers.get("grade_item")
         if grade_item_id is not None:
@@ -1019,5 +1055,6 @@ __all__ = (
     "LiveReportMenuExecutor",
     "ReportMenuExecutionDependencies",
     "ReportMenuExecutionError",
+    "ReportMenuPopulationReviewRequired",
     "ReportMenuSelectionChangedError",
 )
