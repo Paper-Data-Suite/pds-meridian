@@ -238,9 +238,7 @@ def test_population_review_native_report9(
     assert _metric(preview, "Reporting population") == "Current class roster"
     item_rows = [row for row in preview.rows if row.values[2] == "Difficult item"]
     assert item_rows
-    assert all(
-        "valid_item_responses=26;" in (row.values[4] or "") for row in item_rows
-    )
+    assert all("valid_item_responses=26;" in (row.values[4] or "") for row in item_rows)
     executor.revalidate(approved, preview)
     assert _files(root) == original
 
@@ -334,8 +332,6 @@ def test_population_review_all_published_students_excluded(
     assert _metric(preview, "Not assessed") == "1"
     assert _metric(preview, "Published students outside roster (excluded)") == "29"
     assert not any(row.values[2] == "Difficult item" for row in preview.rows)
-    assert not any(
-        row.values[1] == "Native score distribution" for row in preview.rows
-    )
+    assert not any(row.values[1] == "Native score distribution" for row in preview.rows)
     executor.revalidate(approved, preview)
     assert _files(root) == original

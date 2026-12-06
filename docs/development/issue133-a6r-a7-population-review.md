@@ -9,4 +9,6 @@ Status: candidate only; source and installed acceptance pending. Core #256 owns 
 - Native regression covers unapproved discrepancy, confirmed exclusion, same-count roster change, exports and unchanged workspace. Both wheels run the original two A3 tests plus the shared unapproved roster-mismatch blocker test. Candidate also exercises local review cancellation/confirmation, 28-student report, exact item denominator, authorization denial, same-count roster drift, all excluded/new enrollment and all four exports. A8 must execute these and the broader focused source regression set; source/publication drift and end-to-end menu/planner integration merit additional coverage before closure.
 - No new release, Core version change or historical cohort implementation. #134 remains separate.
 
+The existing wheel runner now emits a fresh A8 directory and A8-Summary.json rather than relabeling earlier A4 evidence. Scripted menu retry/cancel tests cover the integrated report-selection controller. Save revalidation rechecks the roster witness before and after rebuilding.
+
 Source format/lint/type checks and Windows execution are pending.

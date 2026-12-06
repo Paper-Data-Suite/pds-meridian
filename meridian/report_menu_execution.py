@@ -250,7 +250,7 @@ class LiveReportMenuExecutor:
 
         try:
             context = self._context(prepared)
-            self._selection_witness(context)
+            before = self._selection_witness(context)
             if preview is not None:
                 rebuilt = self._build(
                     context,
@@ -262,6 +262,13 @@ class LiveReportMenuExecutor:
                         "The report sources changed after preview. Refresh before "
                         "saving."
                     )
+            if (
+                prepared.report_kind == "benchmark_analysis_instructional_response"
+                and self._selection_witness(self._context(prepared)) != before
+            ):
+                raise ReportMenuSelectionChangedError(
+                    "The report population changed during revalidation."
+                )
         except ReportMenuExecutionError:
             raise
         except CurrentBenchmarkUnavailableError as error:

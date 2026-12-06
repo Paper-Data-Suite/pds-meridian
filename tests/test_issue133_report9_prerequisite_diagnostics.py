@@ -9,7 +9,10 @@ from typing import Any
 
 import pytest
 
-from meridian.benchmark_current_analysis import CurrentBenchmarkUnavailableError
+from meridian.benchmark_current_analysis import (
+    BenchmarkPopulationReview,
+    CurrentBenchmarkUnavailableError,
+)
 from meridian.menu_reports import run_reports_menu
 from meridian.report_guided_selection import ReportOption, ReportPreparedSelection
 from meridian.report_menu_execution import (
@@ -181,3 +184,30 @@ def test_reports_menu_still_redacts_arbitrary_callback_failure() -> None:
     shown = output.getvalue()
     assert "The report could not be generated" in shown
     assert "Private path" not in shown
+
+
+@pytest.mark.parametrize("choice", ("b", "1"))
+def test_reports_menu_reviews_population_once_before_retry(choice: str) -> None:
+    from meridian.report_menu_execution import ReportMenuPopulationReviewRequired
+
+    output = StringIO()
+    reviewed: list[str | None] = []
+    review = BenchmarkPopulationReview("a" * 64, 28, 28, ("synthetic_departed",))
+
+    def report(prepared: ReportPreparedSelection) -> None:
+        reviewed.append(prepared.population_review_sha256)
+        if prepared.population_review_sha256 is None:
+            raise ReportMenuPopulationReviewRequired(review)
+
+    run_reports_menu(
+        input_fn=_ScriptedInput("9", "1", "1", "1", "1", "1", choice, "b", "b"),
+        output=output,
+        clear_fn=lambda: None,
+        catalog=_Catalog(),  # type: ignore[arg-type]
+        on_prepared=report,
+    )
+    shown = output.getvalue()
+    assert "Review assessment population" in shown
+    assert "synthetic_departed" in shown
+    assert "Their enrollment history is not verified by Core." in shown
+    assert reviewed == ([None, "a" * 64] if choice == "1" else [None])
