@@ -176,9 +176,13 @@ def setup_installed_benchmark_records(
                 description="Teacher-configured synthetic classroom levels.",
                 levels=(
                     ProficiencyLevel("developing", 1, "Developing", "Early evidence."),
-                    ProficiencyLevel("approaching", 2, "Approaching", "Partial evidence."),
+                    ProficiencyLevel(
+                        "approaching", 2, "Approaching", "Partial evidence."
+                    ),
                     ProficiencyLevel("meeting", 3, "Meeting", "Meets the standard."),
-                    ProficiencyLevel("exceeding", 4, "Exceeding", "Extends the standard."),
+                    ProficiencyLevel(
+                        "exceeding", 4, "Exceeding", "Extends the standard."
+                    ),
                 ),
                 proficiency_threshold_level_id="meeting",
                 actor=MappingActor("teacher", "issue117_teacher"),

@@ -23,6 +23,7 @@ from meridian.benchmark_current_analysis import (
 )
 from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import EvidenceItem, NativePointValue, NativeScalarValue
+from meridian.proficiency_mapping import ProficiencyScaleReference
 from meridian.report_guided_selection import ReportPreparedSelection
 from meridian.report_menu_execution import (
     LiveReportMenuExecutor,
@@ -309,6 +310,50 @@ def test_native_analysis_without_unique_scale(
     )
     assert not any(row.values[2] == "meeting" for row in preview.rows)
     assert calls == ["discover", "authorize", "invoke"]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("conflicting", (False, True))
+def test_referenced_proficiency_scales_still_require_integrity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, conflicting: bool
+) -> None:
+    diagnostics, _ = _install_authorized_source_seams(monkeypatch, scale_count=0)
+
+    def selected_result(
+        _root: Path,
+        _class_id: str,
+        _grade_item: str,
+        student_id: str,
+        standard_id: str,
+    ) -> object | None:
+        if student_id != "synthetic_01":
+            return None
+        reference = ProficiencyScaleReference(
+            "class_1",
+            "scale_2" if conflicting and standard_id == STANDARDS[1] else "scale_1",
+            1,
+            "d" * 64,
+        )
+        return NS(
+            snapshot=NS(
+                target_scale=reference,
+                result_revision=1,
+                outcome=NS(status="calculated", proficiency_level_id="meeting"),
+            ),
+            result_sha256="e" * 64,
+        )
+
+    monkeypatch.setattr(
+        current, "load_current_standard_proficiency_result", selected_result
+    )
+    monkeypatch.setattr(
+        current,
+        "load_proficiency_scale_revision",
+        lambda *_: NS(scale_sha256="f" * 64),
+    )
+    expected = "different proficiency scales" if conflicting else "revision changed"
+    with pytest.raises(CurrentBenchmarkUnavailableError, match=expected):
+        _build(tmp_path, diagnostics)
     assert list(tmp_path.iterdir()) == []
 
 

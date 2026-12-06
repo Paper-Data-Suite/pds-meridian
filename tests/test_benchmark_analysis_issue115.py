@@ -135,6 +135,34 @@ def test_benchmark_preserves_native_semantics_and_four_sections() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("levels", "selected", "message"),
+    (
+        (None, "developing", "must belong to the configured scale"),
+        ((), None, "must not be empty"),
+    ),
+)
+def test_unavailable_scale_cannot_admit_inferred_proficiency(
+    levels: tuple[str, ...] | None, selected: str | None, message: str
+) -> None:
+    with pytest.raises(BenchmarkAnalysisError, match=message):
+        compose_benchmark_analysis(
+            class_id="class_1",
+            target_period=AcademicPeriodRef("2026-2027", "mp1"),
+            calendar_revision=1,
+            assessment_id="assessment_1",
+            assessment_title="Benchmark",
+            proficiency_levels=levels,
+            students=(
+                BenchmarkStudentResult(
+                    "student_1", "Ada One", True, True, "valid", "5/6", selected
+                ),
+            ),
+            source_references=(SOURCE,),
+            generated_at=NOW,
+        )
+
+
 def test_optional_group_never_changes_selected_proficiency() -> None:
     without = compose_benchmark_analysis(
         class_id="class_1",

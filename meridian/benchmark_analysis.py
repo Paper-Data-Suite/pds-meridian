@@ -711,6 +711,14 @@ def compose_benchmark_analysis(
         if excluded_student_count is not None
         else ()
     )
+    proficiency_summary = (
+        (
+            "Proficiency analysis unavailable: no unique current scale. "
+            "Native assessment evidence is reported without inferred levels.",
+        )
+        if proficiency_levels is None
+        else ()
+    )
     diagnostics = (
         TeacherReportDiagnostic(
             "benchmark_analysis.noncausal_follow_up",
@@ -736,14 +744,7 @@ def compose_benchmark_analysis(
         summary=(
             f"Assessment: {assessment_title} ({assessment_id}).",
             *population_summary,
-            *(
-                (
-                    "Proficiency analysis unavailable: no unique current scale. "
-                    "Native assessment evidence is reported without inferred levels.",
-                )
-                if proficiency_levels is None
-                else ()
-            ),
+            *proficiency_summary,
             (
                 f"Roster: {roster}; expected: {expected}; tested: {tested}; "
                 f"valid results: {valid}."
