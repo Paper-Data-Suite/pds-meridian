@@ -174,10 +174,7 @@ def test_baseline_report9_omits_even_canonically_selected_correction(
     assert len(score_rows) == 1
     item_rows = [row for row in preview.rows if row.values[2] == "Difficult item"]
     assert item_rows
-    assert all(
-        "valid_item_responses=27;" in (row.values[4] or "")
-        for row in item_rows
-    )
+    assert all("valid_item_responses=27;" in (row.values[4] or "") for row in item_rows)
     assert any(row.values[3] == "27/27 incorrect (100.0%)" for row in item_rows)
     executor.revalidate(selection, preview)
     assert _files(scenario.root) == before
