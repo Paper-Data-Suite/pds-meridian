@@ -453,6 +453,25 @@ class TargetedInstructionResult:
             )
 
 
+def _score_omission_guidance(reason: str) -> str:
+    """Explain the next action without suggesting a particular selection."""
+    if reason == "No native attempt total (other native result type)":
+        return "Use the native observation rows instead; no point total is expected."
+    if reason == "Teacher selected no attempt":
+        return "An explicit choice was preserved; no attempt was counted."
+    if reason == "Multiple contributing performances":
+        return "Multiple performances were retained; no combined score was invented."
+    if reason == "Review access unavailable":
+        return "Verify evidence-review access before reopening Corrections & Attempts."
+    if reason == "Reviewed evidence unavailable":
+        return "Open Review Corrections & Attempts to verify the reviewed evidence."
+    if reason == "Earlier review no longer matches current evidence":
+        return "Review Corrections & Attempts using current evidence, then refresh."
+    if reason == "Unsupported attempt evidence":
+        return "Check the producer evidence; this attempt shape is not supported."
+    return "Open Review Corrections & Attempts, verify the evidence, then refresh."
+
+
 def compose_benchmark_analysis(
     *,
     class_id: str,
@@ -693,7 +712,8 @@ def compose_benchmark_analysis(
                     omission.reason,
                     str(omission.count),
                     f"unrepresented_valid_results={valid - represented}",
-                    "Distinct students; one reason per unrepresented valid result",
+                    "One reason per unrepresented valid student. "
+                    + _score_omission_guidance(omission.reason),
                 )
         if native_statistics_notice is not None:
             add(
@@ -863,7 +883,8 @@ def compose_benchmark_analysis(
                     f"withheld_or_unresolved={coverage.withheld_students}; "
                     f"missing_question_observation={coverage.missing_students}"
                 ),
-                "Distinct students in this work; withheld and missing are not zero",
+                "Distinct students in this work; withheld and missing are not zero. "
+                "Check the full question coverage before planning a response.",
             )
     difficult = sorted(
         (item for item in items if item.valid_response_count),
@@ -1006,7 +1027,11 @@ def compose_benchmark_analysis(
         source_references=source_references,
         generated_at=generated_at,
         summary=(
-            f"Assessment: {assessment_title} ({assessment_id}).",
+            (
+                f"Assessment: {assessment_title}."
+                if operative_native_statistics
+                else f"Assessment: {assessment_title} ({assessment_id})."
+            ),
             *population_summary,
             *proficiency_summary,
             (
@@ -1019,6 +1044,33 @@ def compose_benchmark_analysis(
                     "valid results.",
                 )
                 if operative_native_statistics
+                else ()
+            ),
+            *(
+                (
+                    "Observed valid results describe participation, not necessarily "
+                    "a reportable native point total.",
+                    "Review Corrections & Attempts for unresolved or stale decisions; "
+                    "then refresh this report. No attempt was chosen automatically.",
+                )
+                if operative_native_statistics
+                and any(
+                    omission.reason
+                    not in {
+                        "No native attempt total (other native result type)",
+                        "Teacher selected no attempt",
+                        "Multiple contributing performances",
+                    }
+                    for omission in score_omissions
+                )
+                else ()
+            ),
+            *(
+                (
+                    "The difficult-item list is a shortlist. Use Complete question "
+                    "coverage for all observed questions and their denominators.",
+                )
+                if question_coverage
                 else ()
             ),
             (

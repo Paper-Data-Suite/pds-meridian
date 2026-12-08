@@ -69,7 +69,10 @@ def _value_family(item: EvidenceItem) -> tuple[str, str] | None:
     return None
 
 
-def _observation_label(source_label: str, item: EvidenceItem, family: str) -> str:
+def _observation_identity(
+    source_label: str, item: EvidenceItem, family: str
+) -> tuple[str, str]:
+    """Return an exact internal grouping key and a readable display label."""
     target = item.target
     references = tuple(
         (ref.kind, ref.identifier, ref.sequence)
@@ -93,11 +96,20 @@ def _observation_label(source_label: str, item: EvidenceItem, family: str) -> st
         scope.append("standards " + ", ".join(target.standard_ids))
     if target.sequence is not None:
         scope.append(f"unit sequence {target.sequence}")
-    scope.extend(f"{kind} {identifier}" for kind, identifier, _ in references)
-    scope.append(family)
-    # Digest separates exact source-native identities even when labels coincide.
-    scope.append(f"basis {_identity_digest(parts)}")
-    return f"{source_label} / " + " / ".join(scope)
+    scope.extend(kind.replace("_", " ") for kind, _, _ in references)
+    if isinstance(item.value, NativeScaledValue):
+        scale = item.value.scale
+        scale_label = scale.name or "native rating scale"
+        if scale.revision is not None:
+            scale_label += f" (revision {scale.revision})"
+        scope.append(scale_label)
+    else:
+        scope.append(family)
+    # Keep the complete identity private; ordinal labels distinguish otherwise
+    # identical display groups without requiring a teacher to read a hash.
+    return _identity_digest((source_label, parts)), (
+        f"{source_label} / " + " / ".join(scope)
+    )
 
 
 def build_native_observation_families(
@@ -114,6 +126,7 @@ def build_native_observation_families(
     """
     admitted_ids = {item.item_id for evidence in admitted.values() for item in evidence}
     families: dict[str, _ObservationCounts] = {}
+    display_labels: dict[str, str] = {}
     for item in observed:
         if item.provenance.work.module_id not in {"quillan", "concord"}:
             continue
@@ -141,7 +154,8 @@ def build_native_observation_families(
             row.subjects.add(subject.student_id)
             continue
         family, value = descriptor
-        label = _observation_label(source_label, item, family)
+        label, display = _observation_identity(source_label, item, family)
+        display_labels[label] = display
         row = families.setdefault(label, _ObservationCounts())
         row.observed += 1
         row.subjects.add(subject.student_id)
@@ -150,11 +164,15 @@ def build_native_observation_families(
             row.admitted_subjects.add(subject.student_id)
     return tuple(
         BenchmarkNativeObservationFamily(
-            label,
+            (
+                f"{display_labels[label]} / group {index}"
+                if label in display_labels
+                else label
+            ),
             counts.observed,
             len(counts.subjects),
             len(counts.admitted_subjects),
             tuple(sorted(counts.values.items())),
         )
-        for label, counts in sorted(families.items())
+        for index, (label, counts) in enumerate(sorted(families.items()), start=1)
     )

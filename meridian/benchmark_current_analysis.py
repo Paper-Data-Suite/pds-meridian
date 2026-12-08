@@ -249,6 +249,23 @@ def _score_omission_reasons(
             reason = "Restricted native evidence"
         elif "verified_reassessment_requires_report_semantics" in reasons:
             reason = "Multiple contributing performances"
+        elif "review_authorization_unavailable" in reasons:
+            reason = "Review access unavailable"
+        elif "review_snapshot_unavailable" in reasons:
+            reason = "Reviewed evidence unavailable"
+        elif reasons & {
+            "review_snapshot_stale",
+            "candidate_set_stale",
+            "membership_stale",
+            "eligibility_stale",
+            "policy_stale",
+            "attempt_selection_stale",
+        }:
+            reason = "Earlier review no longer matches current evidence"
+        elif "unsupported_attempt_shape" in reasons:
+            reason = "Unsupported attempt evidence"
+        elif "no_decision" in reasons:
+            reason = "Outstanding review decision"
         else:
             reason = "Unverified or unsupported attempt authority"
         counts[reason] += 1
