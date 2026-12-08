@@ -104,9 +104,7 @@ def test_builder_separates_two_publications_without_double_counting(
     }
 
     def discover(_root, request):
-        work = next(
-            value for value in works if value.work_id == request.query.work_id
-        )
+        work = next(value for value in works if value.work_id == request.query.work_id)
         return NS(candidates=(publications[work],))
 
     def prepare(_root, candidate, **kwargs):

@@ -69,9 +69,7 @@ def _value_family(item: EvidenceItem) -> tuple[str, str] | None:
     return None
 
 
-def _observation_label(
-    source_label: str, item: EvidenceItem, family: str
-) -> str:
+def _observation_label(source_label: str, item: EvidenceItem, family: str) -> str:
     target = item.target
     references = tuple(
         (ref.kind, ref.identifier, ref.sequence)
