@@ -274,15 +274,21 @@ def _complete_question_coverage(
         ),
     ):
         display = f"{work.work_id} / {question_id}"
-        item = rows.get(display, BenchmarkItemObservation(display, 0, 0))
+        observation = rows.get(display, BenchmarkItemObservation(display, 0, 0))
         count = len(subjects)
         represented = (
-            item.valid_response_count + item.blank_responses + item.ambiguous_responses
+            observation.valid_response_count
+            + observation.blank_responses
+            + observation.ambiguous_responses
         )
         work_tested = len(tested[work])
         result.append(
             BenchmarkQuestionCoverage(
-                item, count, work_tested, count - represented, work_tested - count
+                observation,
+                count,
+                work_tested,
+                count - represented,
+                work_tested - count,
             )
         )
     return tuple(result)
@@ -615,8 +621,10 @@ def build_current_benchmark_analysis(
         operative=operative,
         comparable_native_scores=not mixed_native_scores,
     )
-    items = () if mixed_questions else item_observer(operative)
-    coverage = () if mixed_questions else _complete_question_coverage(observed, items)
+    question_items = () if mixed_questions else item_observer(operative)
+    coverage = (
+        () if mixed_questions else _complete_question_coverage(observed, question_items)
+    )
     omissions = _score_omission_reasons(
         students, observed, dispositions, mixed=mixed_native_scores
     )
@@ -629,7 +637,7 @@ def build_current_benchmark_analysis(
         proficiency_levels=levels,
         students=students,
         standards=tuple(standard_observations),
-        items=items,
+        items=question_items,
         source_references=tuple(sources),
         generated_at=generated_at,
         excluded_student_count=len(unmatched),
