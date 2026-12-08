@@ -160,8 +160,7 @@ def test_native_report_preserves_producer_boundaries(
     assert values
     if producer == "quillan":
         assert any(
-            "overall standard rating" in (row.values[1] or "")
-            and row.values[3] == "0"
+            "overall standard rating" in (row.values[1] or "") and row.values[3] == "0"
             for row in values
         )
         assert any(

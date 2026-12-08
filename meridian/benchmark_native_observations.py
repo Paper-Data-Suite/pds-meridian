@@ -112,9 +112,7 @@ def build_native_observation_families(
     no value or individual attribution. A review unit is not a ScoreForm
     question or attempt, and a Concord Score's native state is not a zero.
     """
-    admitted_ids = {
-        item.item_id for evidence in admitted.values() for item in evidence
-    }
+    admitted_ids = {item.item_id for evidence in admitted.values() for item in evidence}
     families: dict[str, _ObservationCounts] = {}
     for item in observed:
         if item.provenance.work.module_id not in {"quillan", "concord"}:

@@ -109,12 +109,17 @@ def _population_digest(value: object) -> str:
 def _native_result(item: EvidenceItem) -> bool:
     if item.result_kind == "attempt_points":
         return isinstance(item.value, NativePointValue)
-    return is_current_native_evidence(item) and item.result_kind in {
-        "overall_standard_rating",
-        "standard_observation_rating",
-        "standard_backed_score",
-        "local_score",
-    } and isinstance(item.value, NativeScaledValue)
+    return (
+        is_current_native_evidence(item)
+        and item.result_kind
+        in {
+            "overall_standard_rating",
+            "standard_observation_rating",
+            "standard_backed_score",
+            "local_score",
+        }
+        and isinstance(item.value, NativeScaledValue)
+    )
 
 
 def _student_results(
