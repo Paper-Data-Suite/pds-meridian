@@ -44,6 +44,7 @@ from meridian.projection_cache import (
     ProjectionCacheIntegrityError,
     load_authorized_projection_snapshot,
 )
+from meridian.reassessment import ReassessmentMode
 from meridian.reassessment_storage import (
     ReassessmentStorageError,
     resolve_current_reassessment,
@@ -76,6 +77,10 @@ class BenchmarkAttemptResolution:
     selected_attempts: tuple[AttemptObservationReference, ...] = field(repr=False)
     eligible_items: tuple[EvidenceItem, ...] = field(repr=False)
     related_items: tuple[EvidenceItem, ...] = field(repr=False)
+    contributing_attempts: tuple[AttemptObservationReference, ...] = field(
+        default=(), repr=False
+    )
+    reassessment_mode: ReassessmentMode | None = None
 
 
 def _identity(item: EvidenceItem) -> AttemptIdentity | None:
@@ -260,10 +265,20 @@ class BenchmarkAttemptResolver:
             selected: tuple[AttemptObservationReference, ...] = (),
             eligible: tuple[EvidenceItem, ...] = (),
             related: tuple[EvidenceItem, ...] = (),
+            contributors: tuple[AttemptObservationReference, ...] = (),
+            mode: ReassessmentMode | None = None,
         ) -> BenchmarkAttemptResolution:
             basis = _digest([*witness, status, reason])
             return BenchmarkAttemptResolution(
-                status, reason, basis, count, selected, eligible, related
+                status,
+                reason,
+                basis,
+                count,
+                selected,
+                eligible,
+                related,
+                contributors,
+                mode,
             )
 
         if not items:
@@ -362,6 +377,8 @@ class BenchmarkAttemptResolver:
         if resolved.status != "selected":
             return result("selection_unavailable", resolved.status)
         selected = resolved.selected.decision.selected_attempts
+        contributors = selected
+        mode: ReassessmentMode | None = None
         if len(selected) > 1:
             try:
                 relation = resolve_current_reassessment(
@@ -389,15 +406,35 @@ class BenchmarkAttemptResolver:
             )
             if relation.status != "resolved" or not relation.operative_reassessment:
                 return result("reassessment_unresolved", relation.status, selected)
-            # B verifies the relationship, not a report-specific arithmetic rule.
-            return result(
-                "verified_reassessment",
-                "verified_reassessment_requires_report_semantics",
-                selected,
-            )
-        if len(selected) != 1:
+            if relation.selected is None or relation.current_policy is None:
+                raise BenchmarkAttemptAuthorityError(
+                    "Resolved reassessment authority is incomplete."
+                )
+            if relation.attempt_selection.current_candidates != (
+                resolved.current_candidates
+            ):
+                raise BenchmarkAttemptAuthorityError(
+                    "Attempt eligibility changed during reassessment review."
+                )
+            mode = relation.selected.decision.mode
+            contributors = relation.contributing_attempts
+            if not contributors or not set(contributors).issubset(selected):
+                raise BenchmarkAttemptAuthorityError(
+                    "Resolved reassessment contributors are invalid."
+                )
+            # Retain and combine preserve multiple distinct performances.
+            # A relationship alone never authorizes arithmetic across them.
+            if len(contributors) != 1 or mode not in {"replace", "recency"}:
+                return result(
+                    "verified_reassessment",
+                    "verified_reassessment_requires_report_semantics",
+                    selected,
+                    contributors=contributors,
+                    mode=mode,
+                )
+        if len(contributors) != 1:
             raise BenchmarkAttemptAuthorityError("Selected attempt shape is invalid.")
-        chosen = selected[0]
+        chosen = contributors[0]
         related = groups.get((chosen.target, chosen.native))
         candidates = tuple(
             candidate
@@ -414,6 +451,21 @@ class BenchmarkAttemptResolver:
             raise BenchmarkAttemptAuthorityError(
                 "Selected attempt eligibility does not match exact current evidence."
             )
+        if mode is not None:
+            return result(
+                "verified_reassessment",
+                "verified_single_contributor",
+                selected,
+                eligible,
+                related,
+                contributors,
+                mode,
+            )
         return result(
-            "selected_single", "verified_selection", selected, eligible, related
+            "selected_single",
+            "verified_selection",
+            selected,
+            eligible,
+            related,
+            contributors,
         )
