@@ -211,6 +211,13 @@ def test_exact_scale_variants_are_not_collapsed() -> None:
     )
     assert len(families) == 2
     assert len({family.label for family in families}) == 2
+    assert all("basis " not in family.label for family in families)
+    assert all(" / group " in family.label for family in families)
+    assert any("Different native scale metadata" in family.label for family in families)
+    reverse = build_native_observation_families(
+        "Synthetic", (changed, original), {student_id: (original,)}, {student_id}
+    )
+    assert reverse == families
     assert sum(family.admitted_records for family in families) == 1
     assert all(family.observed_students == 1 for family in families)
     assert all(family.observed_records == 1 for family in families)

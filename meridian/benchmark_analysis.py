@@ -1042,14 +1042,14 @@ def compose_benchmark_analysis(
                 (
                     f"Native score representation: {represented} of {valid} "
                     "valid results.",
+                    "Observed valid results describe participation, not necessarily "
+                    "a reportable native point total.",
                 )
                 if operative_native_statistics
                 else ()
             ),
             *(
                 (
-                    "Observed valid results describe participation, not necessarily "
-                    "a reportable native point total.",
                     "Review Corrections & Attempts for unresolved or stale decisions; "
                     "then refresh this report. No attempt was chosen automatically.",
                 )
@@ -1071,6 +1071,14 @@ def compose_benchmark_analysis(
                     "coverage for all observed questions and their denominators.",
                 )
                 if question_coverage
+                else ()
+            ),
+            *(
+                (
+                    "Some question responses are not represented. Review coverage "
+                    "and evidence restrictions before drawing conclusions.",
+                )
+                if any(row.withheld_students for row in question_coverage)
                 else ()
             ),
             (

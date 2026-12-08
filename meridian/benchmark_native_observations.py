@@ -107,9 +107,8 @@ def _observation_identity(
         scope.append(family)
     # Keep the complete identity private; ordinal labels distinguish otherwise
     # identical display groups without requiring a teacher to read a hash.
-    return _identity_digest((source_label, parts)), (
-        f"{source_label} / " + " / ".join(scope)
-    )
+    display = f"{source_label} / " + " / ".join(scope)
+    return _identity_digest((source_label, parts)), display
 
 
 def build_native_observation_families(

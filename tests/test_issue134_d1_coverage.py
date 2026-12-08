@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from io import StringIO
 from pathlib import Path
 
 import pytest
 from pds_core.academic_catalog import rebuild_academic_catalog
+from test_issue117_benchmark_plan_menu import ScriptedInput
 from test_issue126_slicei1_native_scoreform_29x6 import FIRST, STUDENTS, WORK
 from test_issue126_slicei2a_native_correction_current import _setup
 from test_issue133_a2_synthetic_report9_generation import _synthetic_attempt
@@ -26,6 +28,7 @@ from meridian.benchmark_plan_authoring import (
     TeacherStandardAssessment,
     compose_teacher_benchmark_plan,
 )
+from meridian.menu_reports import _show_preview
 from meridian.teacher_report_render import render_teacher_report
 
 
@@ -42,6 +45,19 @@ def test_native_complete_coverage_and_exports(tmp_path: Path) -> None:
     assert _metric(preview, "Students represented in native scores") == "28"
     assert _metric(preview, "Unresolved multiple attempts") == "1"
     assert _metric(preview, "Question coverage scope") == "6"
+    output = StringIO()
+    assert not _show_preview(
+        preview,
+        prepared=selection,
+        revalidate=executor.revalidate,
+        input_fn=ScriptedInput("b"),
+        output=output,
+        clear_fn=lambda: None,
+    )
+    text = output.getvalue()
+    assert "Review Corrections & Attempts" in text
+    assert "No attempt was chosen automatically." in text
+    assert "The difficult-item list is a shortlist." in text
     rows = {
         row.values[1]: row
         for row in preview.rows
@@ -65,6 +81,7 @@ def test_native_complete_coverage_and_exports(tmp_path: Path) -> None:
         rendered = render_teacher_report(preview, format_name)
         assert b"Complete question coverage" in rendered
         assert b"Unresolved multiple attempts" in rendered
+        assert b"Open Review Corrections & Attempts" in rendered
         assert b"withheld_or_unresolved=2;" in rendered
 
     drafted = compose_teacher_benchmark_plan(

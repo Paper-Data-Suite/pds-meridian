@@ -122,6 +122,11 @@ def test_real_executor_29_by_six_before_after_and_review_denial(
     denied_review = _executor(scenario, review=False).build(selection)
     assert _metric(denied_review, "6/6") == "28"
     assert _metric(denied_review, "Students represented in native scores") == "28"
+    assert _metric(denied_review, "Review access unavailable") == "1"
+    assert any(
+        "Verify evidence-review access" in (row.values[5] or "")
+        for row in denied_review.rows
+    )
     assert all(row.correct_responses == 28 for row in observations[-1])
     assert _files(scenario.root) == before
 
