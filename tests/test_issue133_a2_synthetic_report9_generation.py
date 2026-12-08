@@ -192,6 +192,23 @@ def _install_authorized_source_seams(
 
     monkeypatch.setattr(current, "discover_publication_candidates", discover)
     monkeypatch.setattr(current, "prepare_publication_invocation", authorize)
+
+    def admit(_root, _grade, _prepared, inventory, _diagnostics, roster_ids):
+        # Synthetic source seams have no canonical decisions. Do not substitute
+        # this fake authority for the real native #134 executor qualification.
+        by_student = {}
+        for item in inventory.items:
+            student_id = item.subject.student_id
+            if student_id in roster_ids:
+                by_student.setdefault(student_id, []).append(item)
+        admitted = {
+            student_id: tuple(items)
+            for student_id, items in by_student.items()
+            if sum(item.result_kind == "attempt_points" for item in items) == 1
+        }
+        return current.BenchmarkPublicationAdmission(admitted, "e" * 64, ())
+
+    monkeypatch.setattr(current, "_admit_publication", admit)
     diagnostics = cast(
         DiagnosticsDependencies,
         NS(

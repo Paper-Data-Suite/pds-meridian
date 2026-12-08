@@ -26,8 +26,10 @@ from meridian.benchmark_analysis import (
     BenchmarkStudentResult,
     compose_benchmark_analysis,
 )
+from meridian.benchmark_attempt_resolution import BenchmarkAttemptResolver
 from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import (
+    EvidenceInventory,
     EvidenceItem,
     NativePointValue,
     NativeScaledValue,
@@ -38,6 +40,7 @@ from meridian.grade_item_membership_storage import (
 )
 from meridian.grade_item_storage import load_current_grade_item_revision
 from meridian.ingestion import (
+    PreparedPublicationInvocation,
     PublicationDiscoveryRequest,
     discover_publication_candidates,
     prepare_publication_invocation,
@@ -108,6 +111,9 @@ def _student_results(
     students: tuple[tuple[str, str], ...],
     observed: dict[str, tuple[EvidenceItem, ...]],
     selected_levels: dict[str, set[str]],
+    *,
+    operative: dict[str, tuple[EvidenceItem, ...]] | None = None,
+    comparable_native_scores: bool = True,
 ) -> tuple[BenchmarkStudentResult, ...]:
     results: list[BenchmarkStudentResult] = []
     for student_id, name in students:
@@ -134,14 +140,19 @@ def _student_results(
             status = "missing_result"
         else:
             status = "insufficient_evidence"
-        attempts = {
-            item.target.target_id: (f"{item.value.earned}/{item.value.possible}")
-            for item in evidence
+        native_evidence = (
+            operative.get(student_id, ()) if operative is not None else evidence
+        )
+        attempts = tuple(
+            f"{item.value.earned}/{item.value.possible}"
+            for item in native_evidence
             if item.result_kind == "attempt_points"
             and isinstance(item.value, NativePointValue)
-        }
-        # Multiple different attempts do not imply that the newest is selected.
-        native_score = next(iter(attempts.values())) if len(attempts) == 1 else None
+        )
+        # Participation remains observational; scores require one admitted total.
+        native_score = (
+            attempts[0] if comparable_native_scores and len(attempts) == 1 else None
+        )
         levels = selected_levels.get(student_id, set())
         proficiency = next(iter(levels)) if len(levels) == 1 else None
         results.append(
@@ -156,6 +167,47 @@ def _student_results(
             )
         )
     return tuple(results)
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkPublicationAdmission:
+    items: dict[str, tuple[EvidenceItem, ...]]
+    basis_sha256: str
+    dispositions: tuple[tuple[str, str], ...]
+
+
+def _admit_publication(
+    root: Path,
+    grade_item_id: str,
+    prepared: PreparedPublicationInvocation,
+    inventory: EvidenceInventory,
+    diagnostics: DiagnosticsDependencies,
+    roster_ids: set[str],
+) -> BenchmarkPublicationAdmission:
+    # Population review precedes this call. Never resolve former-student state.
+    student_ids = sorted(
+        {
+            item.subject.student_id
+            for item in inventory.items
+            if item.subject is not None and item.subject.student_id in roster_ids
+        }
+    )
+    if not student_ids:
+        return BenchmarkPublicationAdmission({}, _population_digest(()), ())
+    resolver = BenchmarkAttemptResolver(
+        root, grade_item_id, prepared, inventory, diagnostics
+    )
+    admitted: dict[str, tuple[EvidenceItem, ...]] = {}
+    witnesses: list[tuple[str, str]] = []
+    dispositions: list[tuple[str, str]] = []
+    for student_id in student_ids:
+        result = resolver.admit(student_id)
+        admitted[student_id] = result.items
+        witnesses.append((student_id, result.basis_sha256))
+        dispositions.append((student_id, result.reason))
+    return BenchmarkPublicationAdmission(
+        admitted, _population_digest(witnesses), tuple(dispositions)
+    )
 
 
 def build_current_benchmark_analysis(
@@ -220,6 +272,7 @@ def build_current_benchmark_analysis(
     ]
     by_student: dict[str, dict[str, EvidenceItem]] = {}
     seen_items: dict[str, EvidenceItem] = {}
+    publications: list[tuple[PreparedPublicationInvocation, EvidenceInventory]] = []
     for membership in memberships:
         work = membership.decision.work_reference.work
         sources.append(
@@ -287,6 +340,7 @@ def build_current_benchmark_analysis(
                 diagnostics.distribution_version_resolver,
                 producer_profile=prepared.producer_profile,
             )
+            publications.append((prepared, inventory))
             for item in inventory.items:
                 previous = seen_items.get(item.item_id)
                 if previous is not None and previous != item:
@@ -344,11 +398,49 @@ def build_current_benchmark_analysis(
         for student_id, items in by_student.items()
         if student_id in roster_ids
     }
+    operative_by_student: dict[str, dict[str, EvidenceItem]] = {}
+    native_publications: set[str] = set()
+    question_publications: set[str] = set()
+    for prepared, inventory in publications:
+        publication_id = prepared.canonical_context.publication.publication_id
+        admission = _admit_publication(
+            root, grade_item_id, prepared, inventory, diagnostics, roster_ids
+        )
+        sources.append(
+            TeacherReportSourceReference(
+                "benchmark_operative_evidence", publication_id, admission.basis_sha256
+            )
+        )
+        for student_id, items in admission.items.items():
+            per_student = operative_by_student.setdefault(student_id, {})
+            for item in items:
+                per_student[item.item_id] = item
+        # Guard against cross-publication score/question collisions until D
+        # introduces separate native families. Use observed, not admitted, scope.
+        for item in inventory.items:
+            if item.subject is None or item.subject.student_id not in roster_ids:
+                continue
+            if item.result_kind == "attempt_points":
+                native_publications.add(publication_id)
+            if item.target.target_kind == "question":
+                question_publications.add(publication_id)
+    operative = {
+        student_id: tuple(items[key] for key in sorted(items))
+        for student_id, items in operative_by_student.items()
+    }
+    mixed_native_scores = len(native_publications) > 1
+    mixed_questions = len(question_publications) > 1
+    statistics_notice = (
+        "Multiple native publication families; combined score or question "
+        "statistics withheld pending separate analysis."
+        if mixed_native_scores or mixed_questions
+        else None
+    )
     standards = tuple(
         sorted(
             {
                 standard_id
-                for items in observed.values()
+                for items in operative.values()
                 for item in items
                 for standard_id in item.target.standard_ids
             }
@@ -360,7 +452,7 @@ def build_current_benchmark_analysis(
     for standard_id in standards:
         assessed = {
             student_id
-            for student_id, items in observed.items()
+            for student_id, items in operative.items()
             if any(standard_id in item.target.standard_ids for item in items)
         }
         counts: dict[str, int] = {}
@@ -442,12 +534,20 @@ def build_current_benchmark_analysis(
         assessment_id=grade_item_id,
         assessment_title=grade_item.revision.title,
         proficiency_levels=levels,
-        students=_student_results(named_students, observed, level_by_student),
+        students=_student_results(
+            named_students,
+            observed,
+            level_by_student,
+            operative=operative,
+            comparable_native_scores=not mixed_native_scores,
+        ),
         standards=tuple(standard_observations),
-        items=item_observer(observed),
+        items=() if mixed_questions else item_observer(operative),
         source_references=tuple(sources),
         generated_at=generated_at,
         excluded_student_count=len(unmatched),
+        operative_native_statistics=True,
+        native_statistics_notice=statistics_notice,
     )
 
 

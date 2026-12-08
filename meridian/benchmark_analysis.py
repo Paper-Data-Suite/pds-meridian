@@ -373,6 +373,8 @@ def compose_benchmark_analysis(
     follow_up: TargetedInstructionResult | None = None,
     teacher_interpretation: str = "",
     excluded_student_count: int | None = None,
+    operative_native_statistics: bool = False,
+    native_statistics_notice: str | None = None,
 ) -> TeacherReportPreview:
     """Compose the planner from explicit, already-authorized facts.
 
@@ -553,6 +555,34 @@ def compose_benchmark_analysis(
             f"valid_results={valid}",
             f"Selected proficiency count={len(members)}; no ordinal averaging",
         )
+    represented = sum(item.native_score is not None for item in ordered_students)
+    if operative_native_statistics:
+        add(
+            "1. Assessment Data",
+            "Native score coverage",
+            "Students represented in native scores",
+            str(represented),
+            f"observed_valid_results={valid}",
+            "One admitted comparable native attempt total per represented student",
+        )
+        add(
+            "1. Assessment Data",
+            "Native score coverage",
+            "Valid results without native score representation",
+            str(valid - represented),
+            f"observed_valid_results={valid}",
+            "Observed participation is not an operative score; review attempts, "
+            "evidence restrictions and native result availability",
+        )
+        if native_statistics_notice is not None:
+            add(
+                "1. Assessment Data",
+                "Native score coverage",
+                "Native statistics limitation",
+                native_statistics_notice,
+                None,
+                "No cross-publication score or question reduction",
+            )
     native_scores = sorted(
         {
             item.native_score
@@ -569,7 +599,12 @@ def compose_benchmark_analysis(
             "Native score distribution",
             native_score,
             str(score_count),
-            f"valid_results={valid}",
+            (
+                f"represented_native_scores={represented}; "
+                f"observed_valid_results={valid}"
+                if operative_native_statistics
+                else f"valid_results={valid}"
+            ),
             "Producer-native score text; no proficiency invented from score",
         )
     for group in sorted(groups, key=lambda item: item.group_id):
@@ -748,6 +783,14 @@ def compose_benchmark_analysis(
             (
                 f"Roster: {roster}; expected: {expected}; tested: {tested}; "
                 f"valid results: {valid}."
+            ),
+            *(
+                (
+                    f"Native score representation: {represented} of {valid} "
+                    "valid results.",
+                )
+                if operative_native_statistics
+                else ()
             ),
             (
                 "Native scores and selected proficiency are preserved; missing "

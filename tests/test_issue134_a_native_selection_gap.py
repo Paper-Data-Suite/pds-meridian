@@ -133,13 +133,13 @@ def test_report_grant_does_not_authorize_review_cache(
     assert _files(scenario.root) == before
 
 
-def test_baseline_report9_omits_even_canonically_selected_correction(
+def test_report9_counts_canonically_selected_correction_once(
     selected_correction: NativeScenario,
 ) -> None:
-    """Current 31-attempt fixture: 27 ordinary 5/6, two unresolved observations.
+    """Native 31-attempt counterexample from A, now with correct statistics.
 
-    The first student's selection is actually current; the second student's
-    genuine retake remains unresolved. Baseline ignores the first selection.
+    27 ordinary 5/6, one explicitly selected 6/6, one unresolved retake.
+    The original erroneous 0/6 remains published but is not counted.
     """
     scenario = selected_correction
     diagnostics = default_diagnostics_dependencies(
@@ -168,13 +168,24 @@ def test_baseline_report9_omits_even_canonically_selected_correction(
     assert _metric(preview, "Students with a valid result") == "29"
     assert _metric(preview, "Proficiency analysis") == "Not available"
     assert _metric(preview, "5/6") == "27"
+    assert _metric(preview, "6/6") == "1"
+    assert _metric(preview, "Students represented in native scores") == "28"
+    assert _metric(preview, "Valid results without native score representation") == "1"
+    assert any(
+        ref.source_kind == "benchmark_operative_evidence"
+        for ref in preview.source_references
+    )
     score_rows = [
         row for row in preview.rows if row.values[1] == "Native score distribution"
     ]
-    assert len(score_rows) == 1
+    assert len(score_rows) == 2
+    assert all(
+        "represented_native_scores=28;" in (row.values[4] or "")
+        for row in score_rows
+    )
     item_rows = [row for row in preview.rows if row.values[2] == "Difficult item"]
     assert item_rows
-    assert all("valid_item_responses=27;" in (row.values[4] or "") for row in item_rows)
-    assert any(row.values[3] == "27/27 incorrect (100.0%)" for row in item_rows)
+    assert all("valid_item_responses=28;" in (row.values[4] or "") for row in item_rows)
+    assert any(row.values[3] == "27/28 incorrect (96.4%)" for row in item_rows)
     executor.revalidate(selection, preview)
     assert _files(scenario.root) == before
