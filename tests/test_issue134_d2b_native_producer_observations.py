@@ -194,9 +194,7 @@ def test_exact_scale_variants_are_not_collapsed() -> None:
     registry = AdapterRegistry((QuillanAcademicResultAdapter(),))
     inventory = registry.invoke(projection_request(), lambda _: "0.10.5")
     original = next(
-        item
-        for item in inventory.items
-        if isinstance(item.value, NativeScaledValue)
+        item for item in inventory.items if isinstance(item.value, NativeScaledValue)
     )
     assert isinstance(original.value, NativeScaledValue)
     assert original.subject is not None
