@@ -207,8 +207,6 @@ def _admit_publication(
             if item.subject is not None and item.subject.student_id in roster_ids
         }
     )
-    if not student_ids:
-        return BenchmarkPublicationAdmission({}, _population_digest(()), ())
     resolver = BenchmarkAttemptResolver(
         root, grade_item_id, prepared, inventory, diagnostics
     )
@@ -221,7 +219,9 @@ def _admit_publication(
         witnesses.append((student_id, result.basis_sha256))
         dispositions.append((student_id, result.reason))
     return BenchmarkPublicationAdmission(
-        admitted, _population_digest(witnesses), tuple(dispositions)
+        admitted,
+        _population_digest((resolver.publication_basis_sha256, witnesses)),
+        tuple(dispositions),
     )
 
 
@@ -506,6 +506,23 @@ def build_current_benchmark_analysis(
     roster_digest = _population_digest(named_students)
     sources.append(
         TeacherReportSourceReference("current_roster", class_id, roster_digest)
+    )
+    sources.append(
+        TeacherReportSourceReference(
+            "benchmark_reporting_scope",
+            grade_item_id,
+            _population_digest(
+                (
+                    str(root),
+                    class_id,
+                    target_period.school_year,
+                    target_period.period_id,
+                    calendar_revision,
+                    grade_item_id,
+                    roster_digest,
+                )
+            ),
+        )
     )
     review = BenchmarkPopulationReview(
         _population_digest(

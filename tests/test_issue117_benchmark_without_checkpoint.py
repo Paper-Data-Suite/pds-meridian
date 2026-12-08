@@ -98,6 +98,12 @@ def _context(
         return prepared
 
     monkeypatch.setattr(current, "prepare_publication_invocation", prepare)
+    # Empty synthetic projection seam; native authority is exercised in #134.
+    monkeypatch.setattr(
+        current,
+        "_admit_publication",
+        lambda *_: current.BenchmarkPublicationAdmission({}, "e" * 64, ()),
+    )
     dependencies = cast(
         DiagnosticsDependencies,
         SimpleNamespace(

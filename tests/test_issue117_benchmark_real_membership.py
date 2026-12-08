@@ -210,6 +210,12 @@ def _publication_stub(
 
     monkeypatch.setattr(current, "discover_publication_candidates", discover)
     monkeypatch.setattr(current, "prepare_publication_invocation", prepare)
+    # Empty synthetic projection seam; native authority is exercised in #134.
+    monkeypatch.setattr(
+        current,
+        "_admit_publication",
+        lambda *_: current.BenchmarkPublicationAdmission({}, "e" * 64, ()),
+    )
     monkeypatch.setattr(current, "list_proficiency_scale_ids", lambda *_: ("scale_1",))
     monkeypatch.setattr(
         current,

@@ -251,6 +251,13 @@ class LiveReportMenuExecutor:
         try:
             context = self._context(prepared)
             before = self._selection_witness(context)
+            benchmark = (
+                prepared.report_kind == "benchmark_analysis_instructional_response"
+            )
+            if benchmark and preview is None:
+                raise ReportMenuSelectionChangedError(
+                    "A current benchmark preview is required before saving."
+                )
             if preview is not None:
                 rebuilt = self._build(
                     context,
@@ -262,10 +269,18 @@ class LiveReportMenuExecutor:
                         "The report sources changed after preview. Refresh before "
                         "saving."
                     )
-            if (
-                prepared.report_kind == "benchmark_analysis_instructional_response"
-                and self._selection_witness(self._context(prepared)) != before
-            ):
+                if benchmark:
+                    reobserved = self._build(
+                        self._context(prepared),
+                        prepared.report_kind,
+                        preview.generated_at,
+                    )
+                    if reobserved.preview_sha256 != rebuilt.preview_sha256:
+                        raise ReportMenuSelectionChangedError(
+                            "Benchmark evidence changed during revalidation. "
+                            "Refresh before saving."
+                        )
+            if benchmark and self._selection_witness(self._context(prepared)) != before:
                 raise ReportMenuSelectionChangedError(
                     "The report population changed during revalidation."
                 )

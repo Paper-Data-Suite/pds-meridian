@@ -45,10 +45,15 @@ from meridian.ingestion import (
 )
 from meridian.projection_cache import (
     AuthorizedProjectionSnapshot,
+    ProjectionAuthorizationObservation,
     ProjectionCacheAuthorizationError,
     ProjectionCacheError,
+    ProjectionCacheIdentity,
     ProjectionCacheIntegrityError,
+    ProjectionExecutionIdentity,
+    ProjectionSourceObservation,
     load_authorized_projection_snapshot,
+    projection_cache_key,
 )
 from meridian.reassessment import ReassessmentMode
 from meridian.reassessment_storage import (
@@ -215,6 +220,19 @@ class BenchmarkAttemptResolver:
                 "Current included assessment membership is required."
             )
         self._membership_digest = membership.decision_sha256
+        # Reuse the exact projection identity contract as a read-only witness.
+        # This constructs neither a review snapshot nor a cache entry.
+        identity = ProjectionCacheIdentity(
+            schema_version="1",
+            source=ProjectionSourceObservation.from_context(context),
+            projection=ProjectionExecutionIdentity.from_match(
+                prepared.adapter_match, prepared.producer_reader_version
+            ),
+            authorization=ProjectionAuthorizationObservation.from_prepared(prepared),
+        )
+        self.publication_basis_sha256 = _digest(
+            [projection_cache_key(identity), self._membership_digest]
+        )
         self._roster = frozenset(
             row.student_id
             for row in load_class_roster(self._root, self._work.class_id).students
@@ -423,6 +441,7 @@ class BenchmarkAttemptResolver:
             self._publication.publication_id,
             self._publication.manifest_digest,
             self._membership_digest,
+            self.publication_basis_sha256,
             self._prepared.authorization.policy_id,
             self._prepared.authorization.policy_version,
             evidence_inventory_to_dict(
