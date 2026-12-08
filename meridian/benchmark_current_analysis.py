@@ -24,8 +24,8 @@ from pds_core.routing_models import ModuleWorkRef
 from meridian.benchmark_analysis import (
     BenchmarkItemObservation,
     BenchmarkQuestionCoverage,
-    BenchmarkScoreOmission,
     BenchmarkResultStatus,
+    BenchmarkScoreOmission,
     BenchmarkStandardObservation,
     BenchmarkStudentResult,
     compose_benchmark_analysis,
