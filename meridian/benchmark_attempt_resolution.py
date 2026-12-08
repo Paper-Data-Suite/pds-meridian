@@ -27,6 +27,7 @@ from meridian.attempt_selection_storage import (
     load_current_attempt_selection_decision,
     resolve_current_attempt_selection,
 )
+from meridian.benchmark_native_observations import is_current_native_evidence
 from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import EvidenceInventory, EvidenceItem, NativePointValue
 from meridian.evidence_eligibility_storage import (
@@ -309,7 +310,11 @@ class BenchmarkAttemptResolver:
                     ],
                 )
             )
-            if item.eligibility.status == "ineligible" or len(decisions) > 1:
+            if (
+                item.eligibility.status == "ineligible"
+                or len(decisions) > 1
+                or not is_current_native_evidence(item)
+            ):
                 continue
             if not decisions:
                 if item.item_id in eligible_ids:

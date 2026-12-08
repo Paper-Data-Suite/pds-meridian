@@ -23,6 +23,7 @@ from pds_core.routing_models import ModuleWorkRef
 
 from meridian.benchmark_analysis import (
     BenchmarkItemObservation,
+    BenchmarkNativeObservationFamily,
     BenchmarkNativeScoreFamily,
     BenchmarkQuestionCoverage,
     BenchmarkResultStatus,
@@ -32,6 +33,10 @@ from meridian.benchmark_analysis import (
     compose_benchmark_analysis,
 )
 from meridian.benchmark_attempt_resolution import BenchmarkAttemptResolver
+from meridian.benchmark_native_observations import (
+    build_native_observation_families,
+    is_current_native_evidence,
+)
 from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import (
     EvidenceInventory,
@@ -104,7 +109,7 @@ def _population_digest(value: object) -> str:
 def _native_result(item: EvidenceItem) -> bool:
     if item.result_kind == "attempt_points":
         return isinstance(item.value, NativePointValue)
-    return item.result_kind in {
+    return is_current_native_evidence(item) and item.result_kind in {
         "overall_standard_rating",
         "standard_observation_rating",
         "standard_backed_score",
@@ -539,6 +544,7 @@ def build_current_benchmark_analysis(
     operative_by_student: dict[str, dict[str, EvidenceItem]] = {}
     dispositions: dict[str, set[str]] = {}
     point_families: list[BenchmarkNativeScoreFamily] = []
+    native_observation_families: list[BenchmarkNativeObservationFamily] = []
     represented_ids: set[str] = set()
     question_batches: list[tuple[str, tuple[BenchmarkQuestionCoverage, ...]]] = []
     for publication_index, (prepared, inventory) in enumerate(publications, start=1):
@@ -566,6 +572,11 @@ def build_current_benchmark_analysis(
             label, publication_observed, admission.items
         )
         point_families.extend(families)
+        native_observation_families.extend(
+            build_native_observation_families(
+                label, inventory.items, admission.items, roster_ids
+            )
+        )
         represented_ids.update(family_students)
         if any(
             evidence_item.target.target_kind == "question"
@@ -719,6 +730,7 @@ def build_current_benchmark_analysis(
         score_omissions=omissions,
         native_score_families=tuple(point_families) if mixed_native_scores else (),
         represented_native_students=len(represented_ids),
+        native_observation_families=tuple(native_observation_families),
         question_coverage=coverage,
     )
 

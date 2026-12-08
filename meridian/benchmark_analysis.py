@@ -281,6 +281,38 @@ class BenchmarkNativeScoreFamily:
 
 
 @dataclass(frozen=True, slots=True)
+class BenchmarkNativeObservationFamily:
+    """Descriptive native records, not a distribution of student grades."""
+
+    label: str
+    observed_records: int
+    observed_students: int
+    admitted_students: int
+    value_counts: tuple[tuple[str, int], ...]
+
+    def __post_init__(self) -> None:
+        _text(self.label, "native observation family")
+        counts = (self.observed_records, self.observed_students, self.admitted_students)
+        if any(type(value) is not int or value < 0 for value in counts):
+            raise BenchmarkAnalysisError("Invalid native observation coverage.")
+        if len({value for value, _ in self.value_counts}) != len(self.value_counts):
+            raise BenchmarkAnalysisError("Duplicate native observation values.")
+        for value, count in self.value_counts:
+            _text(value, "native observation value")
+            if type(count) is not int or count <= 0:
+                raise BenchmarkAnalysisError("Invalid native observation count.")
+        if not (
+            self.admitted_students <= self.observed_students <= self.observed_records
+            and self.admitted_students <= self.admitted_records <= self.observed_records
+        ):
+            raise BenchmarkAnalysisError("Native observations do not reconcile.")
+
+    @property
+    def admitted_records(self) -> int:
+        return sum(count for _, count in self.value_counts)
+
+
+@dataclass(frozen=True, slots=True)
 class BenchmarkScoreOmission:
     reason: str
     count: int
@@ -443,6 +475,7 @@ def compose_benchmark_analysis(
     native_statistics_notice: str | None = None,
     score_omissions: tuple[BenchmarkScoreOmission, ...] = (),
     native_score_families: tuple[BenchmarkNativeScoreFamily, ...] = (),
+    native_observation_families: tuple[BenchmarkNativeObservationFamily, ...] = (),
     represented_native_students: int | None = None,
     question_coverage: tuple[BenchmarkQuestionCoverage, ...] = (),
 ) -> TeacherReportPreview:
@@ -726,6 +759,38 @@ def compose_benchmark_analysis(
                 denominator,
                 "Native points only; no cross-family reduction",
             )
+    for native_family in native_observation_families:
+        denominator = (
+            f"observed_records={native_family.observed_records}; "
+            f"observed_students={native_family.observed_students}; "
+            f"admitted_records={native_family.admitted_records}; "
+            f"admitted_students={native_family.admitted_students}"
+        )
+        add(
+            "1. Assessment Data",
+            native_family.label,
+            "Native observation coverage",
+            str(native_family.admitted_records),
+            denominator,
+            "Records, not grades; no student attribution for shared observations",
+        )
+        add(
+            "1. Assessment Data",
+            native_family.label,
+            "Native observations not admitted",
+            str(native_family.observed_records - native_family.admitted_records),
+            denominator,
+            "Historical, shared, restricted or otherwise unavailable records",
+        )
+        for native_value, frequency in native_family.value_counts:
+            add(
+                "1. Assessment Data",
+                native_family.label,
+                "Native observation value",
+                native_value,
+                denominator,
+                f"records={frequency}; no grade or proficiency conversion",
+            )
     for group in sorted(groups, key=lambda item: item.group_id):
         names = [
             item.student_name
@@ -984,6 +1049,7 @@ __all__ = [
     "BenchmarkAnalysisError",
     "BenchmarkInstructionalGroup",
     "BenchmarkItemObservation",
+    "BenchmarkNativeObservationFamily",
     "BenchmarkNativeScoreFamily",
     "BenchmarkQuestionCoverage",
     "BenchmarkScoreOmission",
