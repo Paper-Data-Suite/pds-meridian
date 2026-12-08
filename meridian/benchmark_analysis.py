@@ -255,6 +255,32 @@ class BenchmarkQuestionCoverage:
 
 
 @dataclass(frozen=True, slots=True)
+class BenchmarkNativeScoreFamily:
+    """One publication and native point denominator, never a normalized score."""
+
+    label: str
+    observed_students: int
+    score_counts: tuple[tuple[str, int], ...]
+
+    def __post_init__(self) -> None:
+        _text(self.label, "native family label")
+        if type(self.observed_students) is not int or self.observed_students < 0:
+            raise BenchmarkAnalysisError("Invalid observed family count.")
+        if len({score for score, _ in self.score_counts}) != len(self.score_counts):
+            raise BenchmarkAnalysisError("Duplicate native family scores.")
+        for score, count in self.score_counts:
+            _text(score, "native family score")
+            if type(count) is not int or count <= 0:
+                raise BenchmarkAnalysisError("Invalid native family score count.")
+        if self.represented_students > self.observed_students:
+            raise BenchmarkAnalysisError("Native family coverage does not reconcile.")
+
+    @property
+    def represented_students(self) -> int:
+        return sum(count for _, count in self.score_counts)
+
+
+@dataclass(frozen=True, slots=True)
 class BenchmarkScoreOmission:
     reason: str
     count: int
@@ -416,6 +442,8 @@ def compose_benchmark_analysis(
     operative_native_statistics: bool = False,
     native_statistics_notice: str | None = None,
     score_omissions: tuple[BenchmarkScoreOmission, ...] = (),
+    native_score_families: tuple[BenchmarkNativeScoreFamily, ...] = (),
+    represented_native_students: int | None = None,
     question_coverage: tuple[BenchmarkQuestionCoverage, ...] = (),
 ) -> TeacherReportPreview:
     """Compose the planner from explicit, already-authorized facts.
@@ -597,7 +625,13 @@ def compose_benchmark_analysis(
             f"valid_results={valid}",
             f"Selected proficiency count={len(members)}; no ordinal averaging",
         )
-    represented = sum(item.native_score is not None for item in ordered_students)
+    represented = (
+        represented_native_students
+        if represented_native_students is not None
+        else sum(item.native_score is not None for item in ordered_students)
+    )
+    if not 0 <= represented <= valid:
+        raise BenchmarkAnalysisError("Invalid distinct native score coverage.")
     if operative_native_statistics:
         add(
             "1. Assessment Data",
@@ -605,7 +639,7 @@ def compose_benchmark_analysis(
             "Students represented in native scores",
             str(represented),
             f"observed_valid_results={valid}",
-            "One admitted comparable native attempt total per represented student",
+            "Distinct students with an admitted native attempt total in any family",
         )
         add(
             "1. Assessment Data",
@@ -644,7 +678,7 @@ def compose_benchmark_analysis(
             if item.native_score is not None
         }
     )
-    for native_score in native_scores:
+    for native_score in native_scores if not native_score_families else ():
         score_count = sum(
             item.native_score == native_score for item in ordered_students
         )
@@ -661,6 +695,37 @@ def compose_benchmark_analysis(
             ),
             "Producer-native score text; no proficiency invented from score",
         )
+    for family in native_score_families:
+        count = family.represented_students
+        denominator = (
+            f"family_observed={family.observed_students}; "
+            f"represented_native_scores={count}"
+        )
+        add(
+            "1. Assessment Data",
+            family.label,
+            "Native family coverage",
+            str(count),
+            denominator,
+            "Distinct within family; students may occur in multiple families",
+        )
+        add(
+            "1. Assessment Data",
+            family.label,
+            "Native family not represented",
+            str(family.observed_students - count),
+            denominator,
+            "No admitted total in this family; not a zero score",
+        )
+        for score, frequency in family.score_counts:
+            add(
+                "1. Assessment Data",
+                family.label,
+                score,
+                str(frequency),
+                denominator,
+                "Native points only; no cross-family reduction",
+            )
     for group in sorted(groups, key=lambda item: item.group_id):
         names = [
             item.student_name
@@ -919,6 +984,7 @@ __all__ = [
     "BenchmarkAnalysisError",
     "BenchmarkInstructionalGroup",
     "BenchmarkItemObservation",
+    "BenchmarkNativeScoreFamily",
     "BenchmarkQuestionCoverage",
     "BenchmarkScoreOmission",
     "BenchmarkStandardObservation",

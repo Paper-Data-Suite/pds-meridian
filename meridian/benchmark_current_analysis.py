@@ -12,7 +12,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from pds_core.routing_models import ModuleWorkRef
 
 from meridian.benchmark_analysis import (
     BenchmarkItemObservation,
+    BenchmarkNativeScoreFamily,
     BenchmarkQuestionCoverage,
     BenchmarkResultStatus,
     BenchmarkScoreOmission,
@@ -219,19 +220,17 @@ def _score_omission_reasons(
     observed: dict[str, tuple[EvidenceItem, ...]],
     dispositions: dict[str, set[str]],
     *,
-    mixed: bool,
+    represented_ids: set[str],
 ) -> tuple[BenchmarkScoreOmission, ...]:
     """Assign each unrepresented observed-valid student exactly one reason."""
     counts: Counter[str] = Counter()
     for student in students:
-        if student.result_status != "valid" or student.native_score is not None:
+        if student.result_status != "valid" or student.student_id in represented_ids:
             continue
         reasons = dispositions.get(student.student_id, set())
         evidence = observed.get(student.student_id, ())
         if not any(item.result_kind == "attempt_points" for item in evidence):
             reason = "No native attempt total (other native result type)"
-        elif mixed:
-            reason = "Separate native score families required"
         elif "multiple_observed_attempts" in reasons:
             reason = "Unresolved multiple attempts"
         elif "explicit_none" in reasons:
@@ -292,6 +291,61 @@ def _complete_question_coverage(
             )
         )
     return tuple(result)
+
+
+def _native_point_families(
+    label: str,
+    observed: dict[str, tuple[EvidenceItem, ...]],
+    admitted: dict[str, tuple[EvidenceItem, ...]],
+) -> tuple[tuple[BenchmarkNativeScoreFamily, ...], set[str]]:
+    """Group exact possible-point values within one authorized publication."""
+    populations: dict[str, set[str]] = {}
+    frequencies: dict[str, Counter[str]] = {}
+    represented: set[str] = set()
+    for student_id, evidence in observed.items():
+        for item in evidence:
+            if item.result_kind == "attempt_points" and isinstance(
+                item.value, NativePointValue
+            ):
+                possible = str(item.value.possible)
+                populations.setdefault(possible, set()).add(student_id)
+    for student_id, evidence in admitted.items():
+        totals = tuple(
+            item.value
+            for item in evidence
+            if item.result_kind == "attempt_points"
+            and isinstance(item.value, NativePointValue)
+        )
+        if len(totals) != 1:
+            continue
+        total = totals[0]
+        possible = str(total.possible)
+        if student_id not in populations.get(possible, set()):
+            raise CurrentBenchmarkUnavailableError(
+                "Admitted native total has no matching observed family."
+            )
+        score = f"{total.earned}/{total.possible}"
+        frequencies.setdefault(possible, Counter())[score] += 1
+        represented.add(student_id)
+    families = tuple(
+        BenchmarkNativeScoreFamily(
+            f"{label} / {possible} possible points",
+            len(subjects),
+            tuple(sorted(frequencies.get(possible, Counter()).items())),
+        )
+        for possible, subjects in sorted(populations.items())
+    )
+    return families, represented
+
+
+def _publication_observations(
+    inventory: EvidenceInventory, roster_ids: set[str]
+) -> dict[str, tuple[EvidenceItem, ...]]:
+    grouped: dict[str, list[EvidenceItem]] = {}
+    for item in inventory.items:
+        if item.subject is not None and item.subject.student_id in roster_ids:
+            grouped.setdefault(item.subject.student_id, []).append(item)
+    return {key: tuple(values) for key, values in grouped.items()}
 
 
 def build_current_benchmark_analysis(
@@ -484,9 +538,10 @@ def build_current_benchmark_analysis(
     }
     operative_by_student: dict[str, dict[str, EvidenceItem]] = {}
     dispositions: dict[str, set[str]] = {}
-    native_publications: set[str] = set()
-    question_publications: set[str] = set()
-    for prepared, inventory in publications:
+    point_families: list[BenchmarkNativeScoreFamily] = []
+    represented_ids: set[str] = set()
+    question_batches: list[tuple[str, tuple[BenchmarkQuestionCoverage, ...]]] = []
+    for publication_index, (prepared, inventory) in enumerate(publications, start=1):
         publication_id = prepared.canonical_context.publication.publication_id
         admission = _admit_publication(
             root, grade_item_id, prepared, inventory, diagnostics, roster_ids
@@ -502,27 +557,49 @@ def build_current_benchmark_analysis(
             per_student = operative_by_student.setdefault(student_id, {})
             for item in items:
                 per_student[item.item_id] = item
-        # Guard against cross-publication score/question collisions until D
-        # introduces separate native families. Use observed, not admitted, scope.
-        for item in inventory.items:
-            if item.subject is None or item.subject.student_id not in roster_ids:
-                continue
-            if item.result_kind == "attempt_points":
-                native_publications.add(publication_id)
-            if item.target.target_kind == "question":
-                question_publications.add(publication_id)
+        publication_observed = _publication_observations(inventory, roster_ids)
+        if not inventory.items:
+            continue
+        work = inventory.items[0].provenance.work
+        label = f"{work.module_id} / {work.work_id} (source {publication_index})"
+        families, family_students = _native_point_families(
+            label, publication_observed, admission.items
+        )
+        point_families.extend(families)
+        represented_ids.update(family_students)
+        if any(
+            evidence_item.target.target_kind == "question"
+            for evidence in publication_observed.values()
+            for evidence_item in evidence
+        ):
+            observations = item_observer(admission.items)
+            batch = _complete_question_coverage(publication_observed, observations)
+            question_batches.append((label, batch))
     operative = {
         student_id: tuple(items[key] for key in sorted(items))
         for student_id, items in operative_by_student.items()
     }
-    mixed_native_scores = len(native_publications) > 1
-    mixed_questions = len(question_publications) > 1
+    mixed_native_scores = len(point_families) > 1
+    mixed_questions = len(question_batches) > 1
     statistics_notice = (
-        "Multiple native publication families; combined score or question "
-        "statistics withheld pending separate analysis."
+        "Native results shown separately by source and possible points; "
+        "students may appear in multiple families."
         if mixed_native_scores or mixed_questions
         else None
     )
+    coverage = tuple(
+        replace(
+            row,
+            observation=replace(
+                row.observation, item_id=f"{label} / {row.observation.item_id}"
+            ),
+        )
+        if mixed_questions
+        else row
+        for label, batch in question_batches
+        for row in batch
+    )
+    question_items = tuple(row.observation for row in coverage)
     standards = tuple(
         sorted(
             {
@@ -621,12 +698,8 @@ def build_current_benchmark_analysis(
         operative=operative,
         comparable_native_scores=not mixed_native_scores,
     )
-    question_items = () if mixed_questions else item_observer(operative)
-    coverage = (
-        () if mixed_questions else _complete_question_coverage(observed, question_items)
-    )
     omissions = _score_omission_reasons(
-        students, observed, dispositions, mixed=mixed_native_scores
+        students, observed, dispositions, represented_ids=represented_ids
     )
     return compose_benchmark_analysis(
         class_id=class_id,
@@ -644,6 +717,8 @@ def build_current_benchmark_analysis(
         operative_native_statistics=True,
         native_statistics_notice=statistics_notice,
         score_omissions=omissions,
+        native_score_families=tuple(point_families) if mixed_native_scores else (),
+        represented_native_students=len(represented_ids),
         question_coverage=coverage,
     )
 
