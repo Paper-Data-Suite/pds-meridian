@@ -28,7 +28,12 @@ from meridian.attempt_selection_storage import (
     resolve_current_attempt_selection,
 )
 from meridian.diagnostics import DiagnosticsDependencies
-from meridian.evidence import EvidenceInventory, EvidenceItem
+from meridian.evidence import EvidenceInventory, EvidenceItem, NativePointValue
+from meridian.evidence_eligibility_storage import (
+    StoredEvidenceEligibilityDecision,
+    list_current_evidence_eligibility_for_items,
+    resolve_current_evidence_eligibility,
+)
 from meridian.evidence_serialization import evidence_inventory_to_dict
 from meridian.grade_item_membership_storage import (
     load_current_grade_item_membership_decision,
@@ -81,6 +86,16 @@ class BenchmarkAttemptResolution:
         default=(), repr=False
     )
     reassessment_mode: ReassessmentMode | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkAdmittedEvidence:
+    """Descriptive statistical evidence, not newly included academic evidence."""
+
+    items: tuple[EvidenceItem, ...] = field(repr=False)
+    basis_sha256: str
+    reason: str
+    withheld_items: int
 
 
 def _identity(item: EvidenceItem) -> AttemptIdentity | None:
@@ -204,6 +219,8 @@ class BenchmarkAttemptResolver:
             for row in load_class_roster(self._root, self._work.class_id).students
         )
         self._inventory = inventory
+        self._restrictions: dict[str, list[StoredEvidenceEligibilityDecision]] | None
+        self._restrictions = None
         self._review_cache: dict[
             AttemptProjectionReference, AuthorizedProjectionSnapshot
         ] = {}
@@ -234,6 +251,155 @@ class BenchmarkAttemptResolver:
             )
         self._review_cache[source] = authorized
         return authorized
+
+    def _current_restrictions(
+        self,
+    ) -> dict[str, list[StoredEvidenceEligibilityDecision]]:
+        if self._restrictions is None:
+            selected = list_current_evidence_eligibility_for_items(
+                self._root,
+                self._work.class_id,
+                self._grade_item_id,
+                self._work,
+                self._publication.publication_id,
+                frozenset(
+                    item.item_id
+                    for item in self._inventory.items
+                    if item.subject is not None
+                    and item.subject.student_id in self._roster
+                ),
+            )
+            self._restrictions = {}
+            for record in selected:
+                key = record.decision.source.item_id
+                self._restrictions.setdefault(key, []).append(record)
+        return self._restrictions
+
+    def admit(self, student_id: str) -> BenchmarkAdmittedEvidence:
+        """Admit exact native facts, resolving restrictions before aggregation.
+
+        A selected attempt must have one explicitly eligible native total.
+        A single observed attempt can be descriptive without any #30 decision.
+        Missing #29 state is never labeled operative academic Include.
+        """
+        resolution = self.resolve(student_id)
+        restrictions = self._current_restrictions()
+        witnesses: list[object] = [resolution.basis_sha256]
+        items = resolution.related_items
+        accepted: dict[str, EvidenceItem] = {}
+        basis = (
+            resolution.contributing_attempts[0].source_snapshot
+            if resolution.contributing_attempts
+            and len(resolution.contributing_attempts) == 1
+            else None
+        )
+        eligible_ids = {item.item_id for item in resolution.eligible_items}
+        for item in items:
+            decisions = restrictions.get(item.item_id, [])
+            witnesses.append(
+                (
+                    item.item_id,
+                    [
+                        (
+                            decision.decision.source.cache_key,
+                            decision.decision.source.snapshot_digest,
+                            decision.decision_sha256,
+                        )
+                        for decision in decisions
+                    ],
+                )
+            )
+            if item.eligibility.status == "ineligible" or len(decisions) > 1:
+                continue
+            if not decisions:
+                if item.item_id in eligible_ids:
+                    raise BenchmarkAttemptAuthorityError(
+                        "Current eligibility changed during evidence admission."
+                    )
+                accepted[item.item_id] = item
+                continue
+            decision = decisions[0]
+            source = decision.decision.source
+            source_basis = AttemptProjectionReference(
+                source.work,
+                source.publication_id,
+                source.cache_key,
+                source.snapshot_digest,
+            )
+            if basis is not None and source_basis != basis:
+                # Do not transfer an eligibility judgment across snapshots.
+                continue
+            try:
+                authorized = self._load_snapshot(source_basis)
+            except ProjectionCacheIntegrityError as error:
+                raise BenchmarkAttemptAuthorityError(
+                    "Evidence restriction snapshot integrity could not be verified."
+                ) from error
+            except ProjectionCacheError:
+                continue
+            if (
+                not authorized.assessment.reusable_for_current_use
+                or authorized.current_context != self._prepared.canonical_context
+            ):
+                continue
+            reviewed = authorized.stored.snapshot.inventory.for_student(student_id)
+            if not any(value == item for value in reviewed):
+                raise BenchmarkAttemptAuthorityError(
+                    "Current restriction evidence differs from reporting evidence."
+                )
+            state = resolve_current_evidence_eligibility(
+                self._root,
+                self._work.class_id,
+                self._grade_item_id,
+                source,
+                authorized_snapshot=authorized,
+            )
+            if (
+                state.selected is None
+                or state.selected.decision_sha256 != decision.decision_sha256
+            ):
+                raise BenchmarkAttemptAuthorityError(
+                    "Current eligibility changed during evidence admission."
+                )
+            witnesses.append((item.item_id, state.status))
+            if state.status == "included" and state.operative_included:
+                accepted[item.item_id] = item
+        if "multiple_attempts" in self._publication.capabilities:
+            totals = tuple(
+                item
+                for item in accepted.values()
+                if item.result_kind == "attempt_points"
+                and isinstance(item.value, NativePointValue)
+                and (basis is None or item.item_id in eligible_ids)
+            )
+            if len(totals) != 1:
+                accepted.clear()
+            else:
+                # Question facts form one inseparable response bundle.
+                # Never count correctness after its response/state was withheld.
+                blocked_questions = {
+                    item.target
+                    for item in items
+                    if item.target.target_kind == "question"
+                    and item.item_id not in accepted
+                }
+                accepted = {
+                    key: item
+                    for key, item in accepted.items()
+                    if item.target not in blocked_questions
+                    and (
+                        item.result_kind != "attempt_points"
+                        or item.item_id == totals[0].item_id
+                    )
+                }
+        admitted = tuple(accepted[key] for key in sorted(accepted))
+        reason = resolution.reason
+        if items and len(admitted) != len(items):
+            reason = "native_evidence_restricted"
+        witnesses.append((reason, [item.item_id for item in admitted]))
+        return BenchmarkAdmittedEvidence(
+            admitted, _digest(witnesses), reason, len(items) - len(admitted)
+        )
 
     def resolve(self, student_id: str) -> BenchmarkAttemptResolution:
         if student_id not in self._roster:
