@@ -298,9 +298,7 @@ def test_live_planner_review_save_restore_revision_and_stale_confirmation(
     assert "Original synthetic plan" in run("2", "3", "1", "b")
     assert _files(root) == after_first
 
-    revised = run(
-        "4", "n", "Revised synthetic plan", "", "", "", "", "SAVE PLAN", "b"
-    )
+    revised = run("4", "n", "Revised synthetic plan", "", "", "", "", "SAVE PLAN", "b")
     assert "revision 2 saved" in revised
     second = load_latest_benchmark_plan_revision(root, WORK.class_id, PLAN)
     second_notes = load_benchmark_plan_notes(root, second)
@@ -310,9 +308,7 @@ def test_live_planner_review_save_restore_revision_and_stale_confirmation(
     after_second = _files(root)
     assert all(after_second.get(key) == digest for key, digest in after_first.items())
 
-    output = run(
-        "4", "n", "Must not save", "", "", "", "", "SAVE PLAN", drift=True
-    )
+    output = run("4", "n", "Must not save", "", "", "", "", "SAVE PLAN", drift=True)
     assert "Plan could not be saved" in output
     assert post_change and _files(root) == post_change
     assert list_benchmark_plan_revisions(root, WORK.class_id, PLAN) == (1, 2)
