@@ -180,8 +180,7 @@ def test_report9_counts_canonically_selected_correction_once(
     ]
     assert len(score_rows) == 2
     assert all(
-        "represented_native_scores=28;" in (row.values[4] or "")
-        for row in score_rows
+        "represented_native_scores=28;" in (row.values[4] or "") for row in score_rows
     )
     item_rows = [row for row in preview.rows if row.values[2] == "Difficult item"]
     assert item_rows

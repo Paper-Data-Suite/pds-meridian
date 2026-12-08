@@ -140,9 +140,7 @@ def test_real_executor_restricted_child_does_not_contaminate_item_count(
     assert _metric(preview, "6/6") == "1"
     assert _metric(preview, "Students represented in native scores") == "28"
     questions = {
-        row.values[1]: row
-        for row in preview.rows
-        if row.values[2] == "Difficult item"
+        row.values[1]: row for row in preview.rows if row.values[2] == "Difficult item"
     }
     q1 = questions[f"{WORK.work_id} / question_1"]
     q6 = questions[f"{WORK.work_id} / question_6"]
