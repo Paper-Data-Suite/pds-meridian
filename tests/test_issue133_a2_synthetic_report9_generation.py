@@ -449,7 +449,8 @@ def test_guided_executor_builds_actual_29_by_six_current_preview_twice(
         "invoke",
     ]
     executor.revalidate(selection, preview)
-    assert len(calls) == 9
+    # Both generation and revalidation independently observe authority twice.
+    assert calls == ["discover", "authorize", "invoke"] * 4
     assert list(tmp_path.iterdir()) == []
 
 
