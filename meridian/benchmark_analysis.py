@@ -226,6 +226,46 @@ class BenchmarkItemObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class BenchmarkQuestionCoverage:
+    observation: BenchmarkItemObservation
+    observed_students: int
+    work_tested_students: int
+    withheld_students: int
+    missing_students: int
+
+    def __post_init__(self) -> None:
+        counts = (
+            self.observed_students,
+            self.work_tested_students,
+            self.withheld_students,
+            self.missing_students,
+        )
+        if any(type(value) is not int or value < 0 for value in counts):
+            raise BenchmarkAnalysisError("Question counts must be nonnegative.")
+        item = self.observation
+        represented = (
+            item.valid_response_count + item.blank_responses + item.ambiguous_responses
+        )
+        if (
+            represented + self.withheld_students != self.observed_students
+            or self.observed_students + self.missing_students
+            != self.work_tested_students
+        ):
+            raise BenchmarkAnalysisError("Question coverage counts do not reconcile.")
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkScoreOmission:
+    reason: str
+    count: int
+
+    def __post_init__(self) -> None:
+        _text(self.reason, "score omission reason")
+        if type(self.count) is not int or self.count <= 0:
+            raise BenchmarkAnalysisError("Score omission count must be positive.")
+
+
+@dataclass(frozen=True, slots=True)
 class InstructionalResponse:
     response_id: str
     response_kind: Literal[
@@ -375,6 +415,8 @@ def compose_benchmark_analysis(
     excluded_student_count: int | None = None,
     operative_native_statistics: bool = False,
     native_statistics_notice: str | None = None,
+    score_omissions: tuple[BenchmarkScoreOmission, ...] = (),
+    question_coverage: tuple[BenchmarkQuestionCoverage, ...] = (),
 ) -> TeacherReportPreview:
     """Compose the planner from explicit, already-authorized facts.
 
@@ -574,6 +616,18 @@ def compose_benchmark_analysis(
             "Observed participation is not an operative score; review attempts, "
             "evidence restrictions and native result availability",
         )
+        if score_omissions:
+            if sum(value.count for value in score_omissions) != valid - represented:
+                raise BenchmarkAnalysisError("Native score omissions do not reconcile.")
+            for omission in score_omissions:
+                add(
+                    "1. Assessment Data",
+                    "Native score omission reasons",
+                    omission.reason,
+                    str(omission.count),
+                    f"unrepresented_valid_results={valid - represented}",
+                    "Distinct students; one reason per unrepresented valid result",
+                )
         if native_statistics_notice is not None:
             add(
                 "1. Assessment Data",
@@ -636,6 +690,51 @@ def compose_benchmark_analysis(
             standard.interpretation_basis
             or "Native standard evidence; no comparative classification",
         )
+    if question_coverage:
+        add(
+            "2. Standards and Item Analysis",
+            "Question analysis",
+            "Question coverage scope",
+            str(len(question_coverage)),
+            None,
+            "All observed question identities; difficult-item rows are a shortlist",
+        )
+        for coverage in sorted(
+            question_coverage, key=lambda row: row.observation.item_id
+        ):
+            item = coverage.observation
+            percent = (
+                (
+                    Decimal(item.incorrect_responses)
+                    * Decimal(100)
+                    / Decimal(item.valid_response_count)
+                ).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                if item.valid_response_count
+                else None
+            )
+            add(
+                "2. Standards and Item Analysis",
+                item.item_id,
+                "Complete question coverage",
+                (
+                    f"{item.incorrect_responses}/{item.valid_response_count} "
+                    f"incorrect ({percent}%)"
+                    if percent is not None
+                    else "Error rate unavailable: no valid responses"
+                ),
+                (
+                    f"work_tested={coverage.work_tested_students}; "
+                    f"observed={coverage.observed_students}; "
+                    f"valid_item_responses={item.valid_response_count}; "
+                    f"correct={item.correct_responses}; "
+                    f"incorrect={item.incorrect_responses}; "
+                    f"blanks={item.blank_responses}; "
+                    f"ambiguous={item.ambiguous_responses}; "
+                    f"withheld_or_unresolved={coverage.withheld_students}; "
+                    f"missing_question_observation={coverage.missing_students}"
+                ),
+                "Distinct students in this work; withheld and missing are not zero",
+            )
     difficult = sorted(
         (item for item in items if item.valid_response_count),
         key=lambda item: (
@@ -820,6 +919,8 @@ __all__ = [
     "BenchmarkAnalysisError",
     "BenchmarkInstructionalGroup",
     "BenchmarkItemObservation",
+    "BenchmarkQuestionCoverage",
+    "BenchmarkScoreOmission",
     "BenchmarkStandardObservation",
     "BenchmarkStudentResult",
     "InstructionalResponse",

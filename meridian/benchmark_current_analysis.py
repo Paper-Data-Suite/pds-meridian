@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,9 +19,12 @@ from pathlib import Path
 from pds_core.academic_catalog import PublicationCatalogQuery
 from pds_core.academic_periods import AcademicPeriodRef
 from pds_core.classes import load_class_roster
+from pds_core.routing_models import ModuleWorkRef
 
 from meridian.benchmark_analysis import (
     BenchmarkItemObservation,
+    BenchmarkQuestionCoverage,
+    BenchmarkScoreOmission,
     BenchmarkResultStatus,
     BenchmarkStandardObservation,
     BenchmarkStudentResult,
@@ -208,6 +212,80 @@ def _admit_publication(
     return BenchmarkPublicationAdmission(
         admitted, _population_digest(witnesses), tuple(dispositions)
     )
+
+
+def _score_omission_reasons(
+    students: tuple[BenchmarkStudentResult, ...],
+    observed: dict[str, tuple[EvidenceItem, ...]],
+    dispositions: dict[str, set[str]],
+    *,
+    mixed: bool,
+) -> tuple[BenchmarkScoreOmission, ...]:
+    """Assign each unrepresented observed-valid student exactly one reason."""
+    counts: Counter[str] = Counter()
+    for student in students:
+        if student.result_status != "valid" or student.native_score is not None:
+            continue
+        reasons = dispositions.get(student.student_id, set())
+        evidence = observed.get(student.student_id, ())
+        if not any(item.result_kind == "attempt_points" for item in evidence):
+            reason = "No native attempt total (other native result type)"
+        elif mixed:
+            reason = "Separate native score families required"
+        elif "multiple_observed_attempts" in reasons:
+            reason = "Unresolved multiple attempts"
+        elif "explicit_none" in reasons:
+            reason = "Teacher selected no attempt"
+        elif "native_evidence_restricted" in reasons:
+            reason = "Restricted native evidence"
+        elif "verified_reassessment_requires_report_semantics" in reasons:
+            reason = "Multiple contributing performances"
+        else:
+            reason = "Unverified or unsupported attempt authority"
+        counts[reason] += 1
+    return tuple(
+        BenchmarkScoreOmission(reason, count)
+        for reason, count in sorted(counts.items())
+    )
+
+
+def _complete_question_coverage(
+    observed: dict[str, tuple[EvidenceItem, ...]],
+    items: tuple[BenchmarkItemObservation, ...],
+) -> tuple[BenchmarkQuestionCoverage, ...]:
+    """Use the observed question census, not just the admitted response rows."""
+    tested: dict[ModuleWorkRef, set[str]] = {}
+    questions: dict[tuple[ModuleWorkRef, str], set[str]] = {}
+    for student_id, evidence in observed.items():
+        for item in evidence:
+            work = item.provenance.work
+            tested.setdefault(work, set()).add(student_id)
+            if item.target.target_kind == "question" and item.target.target_id:
+                key = (work, item.target.target_id)
+                questions.setdefault(key, set()).add(student_id)
+    rows = {item.item_id: item for item in items}
+    result: list[BenchmarkQuestionCoverage] = []
+    for (work, question_id), subjects in sorted(
+        questions.items(),
+        key=lambda value: (
+            value[0][0].module_id,
+            value[0][0].work_id,
+            value[0][1],
+        ),
+    ):
+        display = f"{work.work_id} / {question_id}"
+        item = rows.get(display, BenchmarkItemObservation(display, 0, 0))
+        count = len(subjects)
+        represented = (
+            item.valid_response_count + item.blank_responses + item.ambiguous_responses
+        )
+        work_tested = len(tested[work])
+        result.append(
+            BenchmarkQuestionCoverage(
+                item, count, work_tested, count - represented, work_tested - count
+            )
+        )
+    return tuple(result)
 
 
 def build_current_benchmark_analysis(
@@ -399,6 +477,7 @@ def build_current_benchmark_analysis(
         if student_id in roster_ids
     }
     operative_by_student: dict[str, dict[str, EvidenceItem]] = {}
+    dispositions: dict[str, set[str]] = {}
     native_publications: set[str] = set()
     question_publications: set[str] = set()
     for prepared, inventory in publications:
@@ -411,6 +490,8 @@ def build_current_benchmark_analysis(
                 "benchmark_operative_evidence", publication_id, admission.basis_sha256
             )
         )
+        for student_id, reason in admission.dispositions:
+            dispositions.setdefault(student_id, set()).add(reason)
         for student_id, items in admission.items.items():
             per_student = operative_by_student.setdefault(student_id, {})
             for item in items:
@@ -527,6 +608,18 @@ def build_current_benchmark_analysis(
             )
         )
         levels = tuple(level.level_id for level in scale.scale.levels)
+    students = _student_results(
+        named_students,
+        observed,
+        level_by_student,
+        operative=operative,
+        comparable_native_scores=not mixed_native_scores,
+    )
+    items = () if mixed_questions else item_observer(operative)
+    coverage = () if mixed_questions else _complete_question_coverage(observed, items)
+    omissions = _score_omission_reasons(
+        students, observed, dispositions, mixed=mixed_native_scores
+    )
     return compose_benchmark_analysis(
         class_id=class_id,
         target_period=target_period,
@@ -534,20 +627,16 @@ def build_current_benchmark_analysis(
         assessment_id=grade_item_id,
         assessment_title=grade_item.revision.title,
         proficiency_levels=levels,
-        students=_student_results(
-            named_students,
-            observed,
-            level_by_student,
-            operative=operative,
-            comparable_native_scores=not mixed_native_scores,
-        ),
+        students=students,
         standards=tuple(standard_observations),
-        items=() if mixed_questions else item_observer(operative),
+        items=items,
         source_references=tuple(sources),
         generated_at=generated_at,
         excluded_student_count=len(unmatched),
         operative_native_statistics=True,
         native_statistics_notice=statistics_notice,
+        score_omissions=omissions,
+        question_coverage=coverage,
     )
 
 
