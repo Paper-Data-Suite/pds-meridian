@@ -55,8 +55,7 @@ def test_native_complete_coverage_and_exports(tmp_path: Path) -> None:
     assert "withheld_or_unresolved=2;" in (q1.values[4] or "")
     assert "withheld_or_unresolved=1;" in (q6.values[4] or "")
     assert all(
-        "work_tested=29; observed=29;" in (row.values[4] or "")
-        for row in rows.values()
+        "work_tested=29; observed=29;" in (row.values[4] or "") for row in rows.values()
     )
     assert all(
         "missing_question_observation=0" in (row.values[4] or "")
