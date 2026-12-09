@@ -37,3 +37,24 @@ acceptance. G2 separately requires the retained exact candidate interpreter
 and aggregate-only real classroom read-only preview. Do not export actual
 student names, IDs or report files. G1's installed results are pending until
 the maintainer executes the runner; no CI triggered by this gate.
+
+## G1-R1 — harness isolation recovery
+
+The first G1 execution on Windows AMD64 Python 3.14.1 verified all five
+published hashes and all three installed origins. All 60 tests passed with
+no skips: 2 official smoke, 3 reconciled-main gap, 28 candidate native,
+19 candidate producer authority, 8 candidate planner. Final Git cleanliness
+failed after receipt creation. The build logs identify pip wheel-cache paths
+inside the checkout; actual status must be independently inspected before
+attributing every change to that cache. The runner now explicitly disables
+pip caching even under isolated mode, and starts build and download work
+outside the checkout. Final status diagnostics are printed if dirty.
+
+Do not rerun completed expensive tests or rebuild qualified wheels solely
+for this harness repair. Retain their exact original commit/tree/archive
+identities; verify the original receipts, logged counts, archive hashes,
+known cache-only changes and restored clean source. Move confirmed untracked
+cache data out of the checkout without deletion. Unexpected changes block
+recovery. No production or test byte changed; the corrected runner itself
+has not been executed. G2 uses the retained original qualified candidate
+wheel, not a newly built artifact. Classroom acceptance remains pending.

@@ -51,7 +51,7 @@ function Build-Wheel([string] $Label, [string] $Source) {
     $destination = Join-Path $RunRoot "$Label-wheel"
     $null = New-Item -ItemType Directory -Path $destination
     $log = Join-Path $Receipts "$Label-build.txt"
-    & $BuilderPython -m pip --isolated --log $log wheel --disable-pip-version-check --no-input --no-deps --wheel-dir $destination $Source | Out-Host
+    & $BuilderPython -m pip --isolated --no-cache-dir --log $log wheel --disable-pip-version-check --no-input --no-deps --wheel-dir $destination $Source | Out-Host
     Check "Build $Label wheel from exported source"
     $wheels = @(Get-ChildItem -LiteralPath $destination -Filter "pds_meridian-0.4.3-*.whl")
     if ($wheels.Count -ne 1) { throw "Expected one $Label Meridian wheel." }
@@ -127,7 +127,7 @@ function New-Composition([string] $Label, [string] $Wheel, [string] $Stage) {
     $python = Join-Path $directory "Scripts\python.exe"
     Push-Location $Stage
     try {
-        & $python -m pip --isolated install --disable-pip-version-check --no-input --no-index --find-links $Wheelhouse $CoreWheel $ScoreFormWheel $QuillanWheel $ConcordWheel $Wheel pytest | Out-Host
+        & $python -m pip --isolated --no-cache-dir install --disable-pip-version-check --no-input --no-index --find-links $Wheelhouse $CoreWheel $ScoreFormWheel $QuillanWheel $ConcordWheel $Wheel pytest | Out-Host
         Check "Install $Label wheel composition"
         & $python -m pip check | Out-Host
         Check "$Label dependency integrity"
@@ -207,6 +207,9 @@ $Official = Join-Path $RunRoot "official"
 $Wheelhouse = Join-Path $RunRoot "wheelhouse"
 $Receipts = Join-Path $RunRoot "receipts"
 
+# Keep even subprocess-relative writes outside the checkout. This is a child.
+Set-Location -LiteralPath $RunRoot
+
 # Sanitize only this child process. No actual workspace, OneDrive or user policy.
 Get-ChildItem Env: | Where-Object {
     $_.Name -like "PDS_*" -or $_.Name -like "OneDrive*" -or
@@ -248,7 +251,7 @@ $CandidateHash = Digest $CandidateWheel
 $BaselineHash = Digest $BaselineWheel
 
 # Resolve and retain one common third-party wheel set; all installations offline.
-& $BuilderPython -m pip --isolated download --disable-pip-version-check --no-input --only-binary=:all: --dest $Wheelhouse $CoreWheel $ScoreFormWheel $QuillanWheel $ConcordWheel $ReleasedWheel pytest
+& $BuilderPython -m pip --isolated --no-cache-dir download --disable-pip-version-check --no-input --only-binary=:all: --dest $Wheelhouse $CoreWheel $ScoreFormWheel $QuillanWheel $ConcordWheel $ReleasedWheel pytest
 Check "Resolve common wheelhouse"
 $wheelManifest = @(Get-ChildItem -LiteralPath $Wheelhouse -Filter "*.whl" | Sort-Object Name | ForEach-Object {
     [pscustomobject]@{ name = $_.Name; sha256 = (Digest $_.FullName) }
@@ -316,7 +319,12 @@ try {
     if ((git rev-parse HEAD).Trim() -ne $ExpectedCommit) { throw "HEAD changed." }
     if ((git rev-parse 'HEAD^{tree}').Trim() -ne $ExpectedTree) { throw "Tree changed." }
     if ((git rev-parse "origin/$Branch").Trim() -ne $ExpectedCommit) { throw "Remote changed." }
-    if (@(git status --porcelain --untracked-files=all).Count) { throw "Checkout changed." }
+    $checkoutChanges = @(git status --porcelain --untracked-files=all)
+    Check "Final Git status"
+    if ($checkoutChanges.Count) {
+        $checkoutChanges | Out-Host
+        throw "Checkout changed."
+    }
     git diff --check origin/main...HEAD
     Check "Diff integrity"
 }
