@@ -91,8 +91,7 @@ def _assert_native(
         rated = [
             row
             for row in values
-            if label in (row.values[1] or "")
-            and row.values[3] in {"0", "2", "4"}
+            if label in (row.values[1] or "") and row.values[3] in {"0", "2", "4"}
         ]
         assert rated
         assert all(row.values[3] == rating for row in rated)
