@@ -208,7 +208,13 @@ def compose_teacher_benchmark_plan(
         row.values[1]
         for row in base_rows
         if row.values[0] == _SECTIONS[1]
-        and row.values[2] not in {"Difficult item", "Patterns and observations"}
+        and row.values[2]
+        not in {
+            "Difficult item",
+            "Patterns and observations",
+            "Complete question coverage",
+            "Question coverage scope",
+        }
     }
     for judgment in annotations.standards:
         if judgment.standard_id not in known_standards:

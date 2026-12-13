@@ -862,6 +862,65 @@ def list_evidence_eligibility_sources(
     return tuple(source for _, source in sorted(sources, key=lambda pair: pair[0]))
 
 
+def list_current_evidence_eligibility_for_items(
+    workspace_root: str | Path,
+    class_id: str,
+    grade_item_id: str,
+    work: ModuleWorkRef,
+    publication_id: str,
+    item_ids: frozenset[str],
+    *,
+    maximum_source_families: int = 20000,
+) -> tuple[StoredEvidenceEligibilityDecision, ...]:
+    """Find selected restrictions for exact projected item IDs, not history.
+
+    The caller must already have authorized the publication and supplied only
+    its authorized item IDs. This returns metadata, not authorized evidence.
+    Callers must independently verify each selected source before using it.
+    """
+    class_value = _identifier(class_id, "class_id")
+    item = _identifier(grade_item_id, "grade_item_id")
+    validated_work = _work(work)
+    limit = _positive_int(maximum_source_families, "maximum_source_families")
+    root = _root(workspace_root)
+    collection = evidence_eligibility_collection_directory(
+        root, class_value, item, validated_work
+    )
+    if not item_ids or not collection.exists():
+        return ()
+    _validate_existing_directory_chain(root, collection)
+    families = _visible_directories(collection, "evidence eligibility source")
+    if len(families) > limit:
+        raise EvidenceEligibilityStorageReadError(
+            "Current eligibility discovery exceeds the bounded source limit."
+        )
+    results: list[StoredEvidenceEligibilityDecision] = []
+    for family in families:
+        pointer = family / "current.json"
+        if not pointer.exists() and not pointer.is_symlink():
+            continue
+        identity = _eligibility_identity_from_directory(root, class_value, family)
+        source = identity.source
+        if (
+            identity.grade_item_id != item
+            or source.work != validated_work
+            or source.publication_id != publication_id
+            or source.item_id not in item_ids
+        ):
+            continue
+        selected = load_current_evidence_eligibility_decision(
+            root, class_value, item, source
+        )
+        if selected is None:
+            raise EvidenceEligibilityStorageConflictError(
+                "Current eligibility changed during discovery."
+            )
+        results.append(selected)
+    return tuple(
+        sorted(results, key=lambda value: evidence_source_key(value.decision.source))
+    )
+
+
 def write_evidence_eligibility_revision(
     workspace_root: str | Path,
     decision: EvidenceEligibilityDecision,

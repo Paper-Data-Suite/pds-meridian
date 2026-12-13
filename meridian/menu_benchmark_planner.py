@@ -152,7 +152,13 @@ def _standards(
         row.values[1]
         for row in report.rows
         if row.values[0] == "2. Standards and Item Analysis"
-        and row.values[2] not in {"Difficult item", "Patterns and observations"}
+        and row.values[2]
+        not in {
+            "Difficult item",
+            "Patterns and observations",
+            "Complete question coverage",
+            "Question coverage scope",
+        }
         and not (row.values[2] or "").startswith("Teacher judgment:")
     }
     choices = tuple(sorted(item for item in raw_choices if item is not None))

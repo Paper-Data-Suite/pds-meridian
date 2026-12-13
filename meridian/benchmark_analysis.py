@@ -226,6 +226,104 @@ class BenchmarkItemObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class BenchmarkQuestionCoverage:
+    observation: BenchmarkItemObservation
+    observed_students: int
+    work_tested_students: int
+    withheld_students: int
+    missing_students: int
+
+    def __post_init__(self) -> None:
+        counts = (
+            self.observed_students,
+            self.work_tested_students,
+            self.withheld_students,
+            self.missing_students,
+        )
+        if any(type(value) is not int or value < 0 for value in counts):
+            raise BenchmarkAnalysisError("Question counts must be nonnegative.")
+        item = self.observation
+        represented = (
+            item.valid_response_count + item.blank_responses + item.ambiguous_responses
+        )
+        if (
+            represented + self.withheld_students != self.observed_students
+            or self.observed_students + self.missing_students
+            != self.work_tested_students
+        ):
+            raise BenchmarkAnalysisError("Question coverage counts do not reconcile.")
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkNativeScoreFamily:
+    """One publication and native point denominator, never a normalized score."""
+
+    label: str
+    observed_students: int
+    score_counts: tuple[tuple[str, int], ...]
+
+    def __post_init__(self) -> None:
+        _text(self.label, "native family label")
+        if type(self.observed_students) is not int or self.observed_students < 0:
+            raise BenchmarkAnalysisError("Invalid observed family count.")
+        if len({score for score, _ in self.score_counts}) != len(self.score_counts):
+            raise BenchmarkAnalysisError("Duplicate native family scores.")
+        for score, count in self.score_counts:
+            _text(score, "native family score")
+            if type(count) is not int or count <= 0:
+                raise BenchmarkAnalysisError("Invalid native family score count.")
+        if self.represented_students > self.observed_students:
+            raise BenchmarkAnalysisError("Native family coverage does not reconcile.")
+
+    @property
+    def represented_students(self) -> int:
+        return sum(count for _, count in self.score_counts)
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkNativeObservationFamily:
+    """Descriptive native records, not a distribution of student grades."""
+
+    label: str
+    observed_records: int
+    observed_students: int
+    admitted_students: int
+    value_counts: tuple[tuple[str, int], ...]
+
+    def __post_init__(self) -> None:
+        _text(self.label, "native observation family")
+        counts = (self.observed_records, self.observed_students, self.admitted_students)
+        if any(type(value) is not int or value < 0 for value in counts):
+            raise BenchmarkAnalysisError("Invalid native observation coverage.")
+        if len({value for value, _ in self.value_counts}) != len(self.value_counts):
+            raise BenchmarkAnalysisError("Duplicate native observation values.")
+        for value, count in self.value_counts:
+            _text(value, "native observation value")
+            if type(count) is not int or count <= 0:
+                raise BenchmarkAnalysisError("Invalid native observation count.")
+        if not (
+            self.admitted_students <= self.observed_students <= self.observed_records
+            and self.admitted_students <= self.admitted_records <= self.observed_records
+        ):
+            raise BenchmarkAnalysisError("Native observations do not reconcile.")
+
+    @property
+    def admitted_records(self) -> int:
+        return sum(count for _, count in self.value_counts)
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkScoreOmission:
+    reason: str
+    count: int
+
+    def __post_init__(self) -> None:
+        _text(self.reason, "score omission reason")
+        if type(self.count) is not int or self.count <= 0:
+            raise BenchmarkAnalysisError("Score omission count must be positive.")
+
+
+@dataclass(frozen=True, slots=True)
 class InstructionalResponse:
     response_id: str
     response_kind: Literal[
@@ -355,6 +453,25 @@ class TargetedInstructionResult:
             )
 
 
+def _score_omission_guidance(reason: str) -> str:
+    """Explain the next action without suggesting a particular selection."""
+    if reason == "No native attempt total (other native result type)":
+        return "Use the native observation rows instead; no point total is expected."
+    if reason == "Teacher selected no attempt":
+        return "An explicit choice was preserved; no attempt was counted."
+    if reason == "Multiple contributing performances":
+        return "Multiple performances were retained; no combined score was invented."
+    if reason == "Review access unavailable":
+        return "Verify evidence-review access before reopening Corrections & Attempts."
+    if reason == "Reviewed evidence unavailable":
+        return "Open Review Corrections & Attempts to verify the reviewed evidence."
+    if reason == "Earlier review no longer matches current evidence":
+        return "Review Corrections & Attempts using current evidence, then refresh."
+    if reason == "Unsupported attempt evidence":
+        return "Check the producer evidence; this attempt shape is not supported."
+    return "Open Review Corrections & Attempts, verify the evidence, then refresh."
+
+
 def compose_benchmark_analysis(
     *,
     class_id: str,
@@ -373,6 +490,13 @@ def compose_benchmark_analysis(
     follow_up: TargetedInstructionResult | None = None,
     teacher_interpretation: str = "",
     excluded_student_count: int | None = None,
+    operative_native_statistics: bool = False,
+    native_statistics_notice: str | None = None,
+    score_omissions: tuple[BenchmarkScoreOmission, ...] = (),
+    native_score_families: tuple[BenchmarkNativeScoreFamily, ...] = (),
+    native_observation_families: tuple[BenchmarkNativeObservationFamily, ...] = (),
+    represented_native_students: int | None = None,
+    question_coverage: tuple[BenchmarkQuestionCoverage, ...] = (),
 ) -> TeacherReportPreview:
     """Compose the planner from explicit, already-authorized facts.
 
@@ -553,6 +677,53 @@ def compose_benchmark_analysis(
             f"valid_results={valid}",
             f"Selected proficiency count={len(members)}; no ordinal averaging",
         )
+    represented = (
+        represented_native_students
+        if represented_native_students is not None
+        else sum(item.native_score is not None for item in ordered_students)
+    )
+    if not 0 <= represented <= valid:
+        raise BenchmarkAnalysisError("Invalid distinct native score coverage.")
+    if operative_native_statistics:
+        add(
+            "1. Assessment Data",
+            "Native score coverage",
+            "Students represented in native scores",
+            str(represented),
+            f"observed_valid_results={valid}",
+            "Distinct students with an admitted native attempt total in any family",
+        )
+        add(
+            "1. Assessment Data",
+            "Native score coverage",
+            "Valid results without native score representation",
+            str(valid - represented),
+            f"observed_valid_results={valid}",
+            "Observed participation is not an operative score; review attempts, "
+            "evidence restrictions and native result availability",
+        )
+        if score_omissions:
+            if sum(value.count for value in score_omissions) != valid - represented:
+                raise BenchmarkAnalysisError("Native score omissions do not reconcile.")
+            for omission in score_omissions:
+                add(
+                    "1. Assessment Data",
+                    "Native score omission reasons",
+                    omission.reason,
+                    str(omission.count),
+                    f"unrepresented_valid_results={valid - represented}",
+                    "One reason per unrepresented valid student. "
+                    + _score_omission_guidance(omission.reason),
+                )
+        if native_statistics_notice is not None:
+            add(
+                "1. Assessment Data",
+                "Native score coverage",
+                "Native statistics limitation",
+                native_statistics_notice,
+                None,
+                "No cross-publication score or question reduction",
+            )
     native_scores = sorted(
         {
             item.native_score
@@ -560,7 +731,7 @@ def compose_benchmark_analysis(
             if item.native_score is not None
         }
     )
-    for native_score in native_scores:
+    for native_score in native_scores if not native_score_families else ():
         score_count = sum(
             item.native_score == native_score for item in ordered_students
         )
@@ -569,9 +740,77 @@ def compose_benchmark_analysis(
             "Native score distribution",
             native_score,
             str(score_count),
-            f"valid_results={valid}",
+            (
+                f"represented_native_scores={represented}; "
+                f"observed_valid_results={valid}"
+                if operative_native_statistics
+                else f"valid_results={valid}"
+            ),
             "Producer-native score text; no proficiency invented from score",
         )
+    for family in native_score_families:
+        count = family.represented_students
+        denominator = (
+            f"family_observed={family.observed_students}; "
+            f"represented_native_scores={count}"
+        )
+        add(
+            "1. Assessment Data",
+            family.label,
+            "Native family coverage",
+            str(count),
+            denominator,
+            "Distinct within family; students may occur in multiple families",
+        )
+        add(
+            "1. Assessment Data",
+            family.label,
+            "Native family not represented",
+            str(family.observed_students - count),
+            denominator,
+            "No admitted total in this family; not a zero score",
+        )
+        for score, frequency in family.score_counts:
+            add(
+                "1. Assessment Data",
+                family.label,
+                score,
+                str(frequency),
+                denominator,
+                "Native points only; no cross-family reduction",
+            )
+    for native_family in native_observation_families:
+        denominator = (
+            f"observed_records={native_family.observed_records}; "
+            f"observed_students={native_family.observed_students}; "
+            f"admitted_records={native_family.admitted_records}; "
+            f"admitted_students={native_family.admitted_students}"
+        )
+        add(
+            "1. Assessment Data",
+            native_family.label,
+            "Native observation coverage",
+            str(native_family.admitted_records),
+            denominator,
+            "Records, not grades; no student attribution for shared observations",
+        )
+        add(
+            "1. Assessment Data",
+            native_family.label,
+            "Native observations not admitted",
+            str(native_family.observed_records - native_family.admitted_records),
+            denominator,
+            "Historical, shared, restricted or otherwise unavailable records",
+        )
+        for native_value, frequency in native_family.value_counts:
+            add(
+                "1. Assessment Data",
+                native_family.label,
+                "Native observation value",
+                native_value,
+                denominator,
+                f"records={frequency}; no grade or proficiency conversion",
+            )
     for group in sorted(groups, key=lambda item: item.group_id):
         names = [
             item.student_name
@@ -601,6 +840,52 @@ def compose_benchmark_analysis(
             standard.interpretation_basis
             or "Native standard evidence; no comparative classification",
         )
+    if question_coverage:
+        add(
+            "2. Standards and Item Analysis",
+            "Question analysis",
+            "Question coverage scope",
+            str(len(question_coverage)),
+            None,
+            "All observed question identities; difficult-item rows are a shortlist",
+        )
+        for coverage in sorted(
+            question_coverage, key=lambda row: row.observation.item_id
+        ):
+            item = coverage.observation
+            percent = (
+                (
+                    Decimal(item.incorrect_responses)
+                    * Decimal(100)
+                    / Decimal(item.valid_response_count)
+                ).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                if item.valid_response_count
+                else None
+            )
+            add(
+                "2. Standards and Item Analysis",
+                item.item_id,
+                "Complete question coverage",
+                (
+                    f"{item.incorrect_responses}/{item.valid_response_count} "
+                    f"incorrect ({percent}%)"
+                    if percent is not None
+                    else "Error rate unavailable: no valid responses"
+                ),
+                (
+                    f"work_tested={coverage.work_tested_students}; "
+                    f"observed={coverage.observed_students}; "
+                    f"valid_item_responses={item.valid_response_count}; "
+                    f"correct={item.correct_responses}; "
+                    f"incorrect={item.incorrect_responses}; "
+                    f"blanks={item.blank_responses}; "
+                    f"ambiguous={item.ambiguous_responses}; "
+                    f"withheld_or_unresolved={coverage.withheld_students}; "
+                    f"missing_question_observation={coverage.missing_students}"
+                ),
+                "Distinct students in this work; withheld and missing are not zero. "
+                "Check the full question coverage before planning a response.",
+            )
     difficult = sorted(
         (item for item in items if item.valid_response_count),
         key=lambda item: (
@@ -742,12 +1027,59 @@ def compose_benchmark_analysis(
         source_references=source_references,
         generated_at=generated_at,
         summary=(
-            f"Assessment: {assessment_title} ({assessment_id}).",
+            (
+                f"Assessment: {assessment_title}."
+                if operative_native_statistics
+                else f"Assessment: {assessment_title} ({assessment_id})."
+            ),
             *population_summary,
             *proficiency_summary,
             (
                 f"Roster: {roster}; expected: {expected}; tested: {tested}; "
                 f"valid results: {valid}."
+            ),
+            *(
+                (
+                    f"Native score representation: {represented} of {valid} "
+                    "valid results.",
+                    "Observed valid results describe participation, not necessarily "
+                    "a reportable native point total.",
+                )
+                if operative_native_statistics
+                else ()
+            ),
+            *(
+                (
+                    "Review Corrections & Attempts for unresolved or stale decisions; "
+                    "then refresh this report. No attempt was chosen automatically.",
+                )
+                if operative_native_statistics
+                and any(
+                    omission.reason
+                    not in {
+                        "No native attempt total (other native result type)",
+                        "Teacher selected no attempt",
+                        "Multiple contributing performances",
+                    }
+                    for omission in score_omissions
+                )
+                else ()
+            ),
+            *(
+                (
+                    "The difficult-item list is a shortlist. Use Complete question "
+                    "coverage for all observed questions and their denominators.",
+                )
+                if question_coverage
+                else ()
+            ),
+            *(
+                (
+                    "Some question responses are not represented. Review coverage "
+                    "and evidence restrictions before drawing conclusions.",
+                )
+                if any(row.withheld_students for row in question_coverage)
+                else ()
             ),
             (
                 "Native scores and selected proficiency are preserved; missing "
@@ -777,6 +1109,10 @@ __all__ = [
     "BenchmarkAnalysisError",
     "BenchmarkInstructionalGroup",
     "BenchmarkItemObservation",
+    "BenchmarkNativeObservationFamily",
+    "BenchmarkNativeScoreFamily",
+    "BenchmarkQuestionCoverage",
+    "BenchmarkScoreOmission",
     "BenchmarkStandardObservation",
     "BenchmarkStudentResult",
     "InstructionalResponse",
