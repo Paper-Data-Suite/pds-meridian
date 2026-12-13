@@ -220,6 +220,8 @@ def validate_wheel(path: str | Path) -> None:
         "meridian/menu_benchmark_planner.py",
         "meridian/benchmark_plan_notes.py",
         "meridian/benchmark_current_analysis.py",
+        "meridian/benchmark_attempt_resolution.py",
+        "meridian/benchmark_native_observations.py",
         "meridian/academic_period_proficiency.py",
         "meridian/academic_period_calculation_preview_workflow.py",
         "meridian/academic_period_result_persistence_workflow.py",

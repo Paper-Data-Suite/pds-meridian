@@ -98,6 +98,15 @@ ISSUE126_MODULES = frozenset(
 )
 
 
+# Current #134 modules; preserve the earlier reviewed inventories verbatim.
+ISSUE134_MODULES = frozenset(
+    {
+        "meridian/benchmark_attempt_resolution.py",
+        "meridian/benchmark_native_observations.py",
+    }
+)
+
+
 def _required() -> frozenset[str]:
     source = Path("scripts/check_package.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -130,14 +139,19 @@ def test_exact_current_meridian_modules_are_explicitly_allowlisted() -> None:
     required = _required()
     actual = _actual()
     assert len(EXPECTED_ADDITIONS) == 44
-    # Frozen #123: 272; #124: 19; #125: 6; #126: 15 explicit modules.
+    # Frozen #123: 272; #124: 19; #125: 6; #126: 15; #134: 2.
     assert len(ISSUE125_MODULES) == 6
     assert len(ISSUE126_MODULES) == 15
-    assert len(actual) == 272 + 19 + len(ISSUE125_MODULES) + len(ISSUE126_MODULES)
+    assert len(ISSUE134_MODULES) == 2
+    assert len(actual) == (
+        272 + 19 + len(ISSUE125_MODULES) + len(ISSUE126_MODULES) + len(ISSUE134_MODULES)
+    )
     assert ISSUE125_MODULES.issubset(actual)
     assert ISSUE125_MODULES.issubset(required)
     assert ISSUE126_MODULES.issubset(actual)
     assert ISSUE126_MODULES.issubset(required)
+    assert ISSUE134_MODULES.issubset(actual)
+    assert ISSUE134_MODULES.issubset(required)
     assert "meridian/assessment_setup_inventory.py" in actual
     assert "meridian/assessment_setup_choices.py" in actual
     assert "meridian/assessment_setup_preview.py" in actual

@@ -104,3 +104,21 @@ H2: one PR on the exact H candidate after H1 passes; eight Windows/Linux
 Python 3.11–3.14 complete-validator jobs. H3: explicit maintainer merge
 approval, exact squash tree, local reconciliation and closure. No
 unrelated branch changes. The separate #126 remains open and out of scope.
+
+## H1-R1 — explicit package inventory reconciliation
+
+The initial H1 candidate 0d6f90c81133f02abb4b329ed3ad6285589ea642
+(tree cd6bbc3b94c959d80203097fbe8962602bc1ecf6) stopped at full pytest:
+6,523 passed, 96 skipped, one failed. Later validator stages did not run.
+The exact baseline inventory has 312 package paths (including py.typed);
+the candidate has 314. The sole additions are
+`meridian/benchmark_attempt_resolution.py` and
+`meridian/benchmark_native_observations.py`. The literal wheel allowlist
+was still the baseline set. H1-R1 adds precisely these two paths to it
+and an explicit #134 cohort to the historical inventory regression.
+All earlier cohorts, exact source/allowlist equality, missing-member,
+unknown-member and forbidden-content guards remain intact. No production
+module, dependency, workflow, navigation audit or validator orchestration
+changes. Retain G1/G2/G3 evidence and the original failed H1 log; reuse
+its authenticated dependency wheels for the complete clean validator.
+H1-R1 execution, H2 CI and H3 approval remain pending.
