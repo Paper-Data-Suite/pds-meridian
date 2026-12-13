@@ -143,6 +143,7 @@ def test_source_inventory_is_explicit_and_complete() -> None:
     """A changed/new prompt cannot quietly evade the attribution bridge."""
     expected = {
         "menu_teacher_eligibility.py": (1, 0),
+        "menu_teacher_assessment_eligibility.py": (1, 0),
         "menu_teacher_attempts.py": (1, 0),
         "menu_teacher_grade_items.py": (1, 0),
         "menu_teacher_standards.py": (1, 0),
@@ -159,7 +160,7 @@ def test_source_inventory_is_explicit_and_complete() -> None:
         text = (Path("meridian") / name).read_text(encoding="utf-8")
         assert text.count('"Teacher name for attribution: "') == guided
         assert text.count('"Teacher actor ID: "') == legacy
-    assert sum(sum(pair) for pair in expected.values()) == 20
+    assert sum(sum(pair) for pair in expected.values()) == 21
 
 
 def test_main_menu_only_injects_actor_provider_into_teacher_routes() -> None:

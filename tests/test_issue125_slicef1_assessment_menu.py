@@ -10,6 +10,9 @@ from typing import cast
 import pytest
 
 import meridian.menu_teacher_assessment_eligibility as menu
+import meridian.teacher_action_guided as attribution
+from meridian.teacher_attribution_input import TeacherAttributionInput
+from meridian.teacher_profile import TeacherIdentityProvider, TeacherProfileStore
 
 
 def item(student: int, number: int, *, safe: bool = True) -> SimpleNamespace:
@@ -146,7 +149,12 @@ def test_exception_clear_removes_overrides() -> None:
     assert chosen == ((), ())
 
 
-def _mock_run(monkeypatch: pytest.MonkeyPatch, *, confirm: str):
+def _mock_run(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    confirm: str,
+    profile_store: TeacherProfileStore | None = None,
+):
     events: list[str] = []
     r = review(1, 2)
     publication = SimpleNamespace(work=SimpleNamespace(class_id="class"))
@@ -170,9 +178,23 @@ def _mock_run(monkeypatch: pytest.MonkeyPatch, *, confirm: str):
     monkeypatch.setattr(menu, "_choose_disposition", lambda *a, **k: "included")
     monkeypatch.setattr(menu, "_choose_policy", lambda *a, **k: policy)
     monkeypatch.setattr(menu, "_exceptions", lambda *a, **k: ((), ()))
-    monkeypatch.setattr(menu, "resolve_menu_actor", lambda *a, **k: object())
+    if profile_store is None:
+        monkeypatch.setattr(menu, "resolve_menu_actor", lambda *a, **k: object())
+    else:
+        monkeypatch.setattr(attribution, "TeacherProfileStore", lambda: profile_store)
     monkeypatch.setattr(menu, "capture_batch_pointer_witnesses", lambda *a, **k: ())
-    monkeypatch.setattr(menu, "build_batch_eligibility_plan", lambda *a, **k: plan)
+
+    def build_plan(*args, **kwargs):
+        if profile_store is not None:
+            identity, digest = TeacherIdentityProvider(
+                profile_store
+            ).resolve_with_fingerprint()
+            assert kwargs["actor"].actor_id == identity.actor_id
+            assert kwargs["actor"].profile_sha256 == digest
+            assert kwargs["selection"].rationale == ":notes"
+        return plan
+
+    monkeypatch.setattr(menu, "build_batch_eligibility_plan", build_plan)
     monkeypatch.setattr(
         menu, "render_batch_eligibility_plan", lambda *a: "Exact plan review"
     )
@@ -187,6 +209,14 @@ def _mock_run(monkeypatch: pytest.MonkeyPatch, *, confirm: str):
         menu, "render_batch_execution_outcome", lambda *a: "Verified outcome"
     )
     stream = io.StringIO()
+    if profile_store is None:
+        input_fn = inputs("verified teacher", "", confirm, "")
+    else:
+        input_fn = TeacherAttributionInput(
+            input_fn=inputs(":notes", confirm, ""),
+            provider=TeacherIdentityProvider(profile_store),
+            output=stream,
+        )
     menu.run_assessment_eligibility_menu(
         workspace_root=Path("/example"),
         prepared=cast(object, prepared),
@@ -195,7 +225,7 @@ def _mock_run(monkeypatch: pytest.MonkeyPatch, *, confirm: str):
         session_context=cast(object, SimpleNamespace()),
         dependencies=cast(object, deps),
         diagnostics=cast(object, SimpleNamespace()),
-        input_fn=inputs("verified teacher", "", confirm, ""),
+        input_fn=input_fn,
         output=stream,
         clear_fn=lambda: None,
     )
@@ -217,6 +247,25 @@ def test_one_exact_apply_reaches_existing_e1_executor_once(
     events, output = _mock_run(monkeypatch, confirm="APPLY")
     assert events == ["APPLIED"]
     assert "Verified outcome" in output
+
+
+@pytest.mark.parametrize("confirmation", ["B", "APPLY"])
+def test_batch_uses_saved_actor_without_manual_identity_entry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, confirmation: str
+) -> None:
+    config = tmp_path / "config"
+    config.mkdir(mode=0o700)
+    store = TeacherProfileStore(
+        config_directory=config, actor_id_factory=lambda: "teacher-synthetic"
+    )
+    store.create("Synthetic Teacher")
+    events, output = _mock_run(
+        monkeypatch, confirm=confirmation, profile_store=store
+    )
+    assert "Recorded by: Synthetic Teacher" in output
+    assert "Exact plan review" in output
+    assert "Batch plan could not be prepared" not in output
+    assert events == (["APPLIED"] if confirmation == "APPLY" else [])
 
 
 def test_exception_picker_pages_and_returns_exact_index() -> None:
