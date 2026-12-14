@@ -50,6 +50,17 @@ teacher overrides, Meridian-owned immutable ReportingSnapshots, and explicit
 local export semantics without transferring official-system authority or
 creating a new Core publication kind.
 
+## Proposed decisions
+
+### ADR 0006
+
+[Separate source intent from effective academic use](0006-source-intent-and-effective-academic-use.md)
+
+Issue #132 proposes an explicit use-specific permission boundary over existing
+Core registration, publication authorization and Meridian eligibility authority.
+Source audit is complete for design selection; implementation and qualification
+remain pending.
+
 ## Decision relationship
 
 ADR 0003 supplements ADRs 0001 and 0002 by freezing the consumer-side producer
