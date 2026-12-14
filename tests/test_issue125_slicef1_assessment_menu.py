@@ -156,6 +156,7 @@ def _mock_run(
     profile_store: TeacherProfileStore | None = None,
 ):
     events: list[str] = []
+    observed_bindings = []
     r = review(1, 2)
     publication = SimpleNamespace(work=SimpleNamespace(class_id="class"))
     prepared = SimpleNamespace(
@@ -184,14 +185,10 @@ def _mock_run(
         monkeypatch.setattr(attribution, "TeacherProfileStore", lambda: profile_store)
     monkeypatch.setattr(menu, "capture_batch_pointer_witnesses", lambda *a, **k: ())
 
-    def build_plan(*args, **kwargs):
-        if profile_store is not None:
-            identity, digest = TeacherIdentityProvider(
-                profile_store
-            ).resolve_with_fingerprint()
-            assert kwargs["actor"].actor_id == identity.actor_id
-            assert kwargs["actor"].profile_sha256 == digest
-            assert kwargs["selection"].rationale == ":notes"
+    def build_plan(review, selection, *, actor, **kwargs):
+        # Match the production signature. Assert outside the menu exception
+        # handler so regression failures cannot be swallowed as plan refusals.
+        observed_bindings.append((actor, selection.rationale))
         return plan
 
     monkeypatch.setattr(menu, "build_batch_eligibility_plan", build_plan)
@@ -229,6 +226,16 @@ def _mock_run(
         output=stream,
         clear_fn=lambda: None,
     )
+    if profile_store is not None:
+        identity, digest = TeacherIdentityProvider(
+            profile_store
+        ).resolve_with_fingerprint()
+        assert len(observed_bindings) == 1, stream.getvalue()
+        actor, rationale = observed_bindings[0]
+        assert actor.actor_id == identity.actor_id
+        assert actor.profile_sha256 == digest
+        assert actor.source == "saved"
+        assert rationale == ":notes"
     return events, stream.getvalue()
 
 
