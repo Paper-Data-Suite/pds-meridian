@@ -916,9 +916,9 @@ def run_assessment_eligibility_menu(
     print_menu_header(output, "Eligibility Attribution")
     write_lines(
         output,
-        "Enter the saved teacher attribution used for this exact batch.",
+        "Use the saved teacher attribution for this exact batch.",
     )
-    teacher = read_choice(input_fn, "Teacher attribution: ").strip()
+    teacher = read_choice(input_fn, "Teacher name for attribution: ").strip()
     if not teacher or teacher.casefold() in {"b", "m", "q"}:
         return
     rationale_text = read_choice(input_fn, "Common rationale (optional): ").strip()
