@@ -48,12 +48,12 @@ from meridian.guided_projection import GuidedProjectionResult
 from meridian.menu_teacher_action_recovery import (
     run_teacher_action_recovery_menu,
 )
+from meridian.menu_teacher_assessment_use import open_assessment_use_review
 from meridian.menu_teacher_eligibility import (
     _choose_disposition,
     _choose_grade_item,
     _choose_policy,
 )
-from meridian.menu_teacher_assessment_use import open_assessment_use_review
 from meridian.menu_ui import (
     ClearFunction,
     InputFunction,
