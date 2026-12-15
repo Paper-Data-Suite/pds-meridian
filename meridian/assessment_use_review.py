@@ -186,17 +186,25 @@ def build_assessment_use_review(
         if not within_scope or row.student_id is None:
             state = "requires_review"
         else:
+            native_reviews = tuple(
+                (use, assess_native_grade_candidate(use, item, row.student_id))
+                for use in _GRADE_USES
+            )
             candidates = tuple(
-                use for use in _GRADE_USES
-                if assess_native_grade_candidate(
-                    use, item, row.student_id
-                ).observation == "allowed"
+                use for use, result in native_reviews
+                if result.observation == "allowed"
             )
             if row.selected_eligibility_revision is not None:
                 # #125's disposition is not a verified use-specific policy.
                 # Preserve every previous decision for explicit review.
                 state = "previous_decision"
-            elif row.exceptions or not row.candidate_for_explicit_review:
+            elif (
+                row.exceptions
+                or not row.candidate_for_explicit_review
+                or any(
+                    result.observation == "unresolved" for _, result in native_reviews
+                )
+            ):
                 state = "requires_review"
             elif not candidates:
                 state = "not_grade_evidence"

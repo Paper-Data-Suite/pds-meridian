@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 from test_issue132_slice_b2b_native_use import ATTEMPT, QUESTION, STUDENT, item
 from test_issue132_slice_b_effective_use import SOURCE, make_basis
@@ -23,6 +24,7 @@ from meridian.assessment_use_review import (
 )
 from meridian.effective_academic_use import prospective_use_scopes
 from meridian.evidence import EvidenceInventory, NativePointValue, NativeScalarValue
+from meridian.native_grade_use import NativeGradeCandidate
 
 
 def sample() -> tuple[AssessmentEligibilityReview, EvidenceInventory]:
@@ -190,6 +192,17 @@ class AssessmentUseTests(unittest.TestCase):
                     build(changed, inventory)
         with self.assertRaises(AssessmentUseReviewError):
             build(review, EvidenceInventory(inventory.items[:-1]))
+
+    def test_unresolved_native_scope_requires_review(self) -> None:
+        with patch(
+            "meridian.assessment_use_review.assess_native_grade_candidate",
+            return_value=NativeGradeCandidate("unresolved", "local_alignment_required"),
+        ):
+            review = build(*sample())
+        preview = preview_assessment_use_scope(review, "standards")
+        self.assertEqual(len(preview.new_candidates), 0)
+        self.assertEqual(len(preview.requires_review), 4)
+        self.assertEqual(len(preview.previous_decisions), 1)
 
     def test_render_is_read_only_and_uses_plain_labels(self) -> None:
         text = render_assessment_use_review(build(*sample()))
