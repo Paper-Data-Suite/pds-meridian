@@ -146,6 +146,24 @@ def _purpose_uses(grade_item: GradeItemRevision) -> frozenset[str]:
     return frozenset()
 
 
+def prospective_use_scopes(
+    registration: AcademicWorkRegistration, grade_item: GradeItemRevision
+) -> tuple[UsePolicyScope, ...]:
+    """Intent and purpose ceilings only, not permission to author or grade."""
+    if (
+        registration.lifecycle not in ("active", "closed")
+        or grade_item.status != "active"
+        or registration.work.class_id != grade_item.class_id
+    ):
+        return ()
+    ceiling = _purpose_uses(grade_item)
+    if registration.academic_intent not in ("formative", "summative"):
+        return ("non_grade",)
+    return tuple(
+        scope for scope in USE_POLICY_SCOPES if _scope_uses(scope) <= ceiling
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class EffectiveUseBasis:
     """Caller-observed basis for ONE requested use, not portable authority.
