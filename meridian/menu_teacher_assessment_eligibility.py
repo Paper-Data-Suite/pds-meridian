@@ -53,6 +53,7 @@ from meridian.menu_teacher_eligibility import (
     _choose_grade_item,
     _choose_policy,
 )
+from meridian.menu_teacher_assessment_use import open_assessment_use_review
 from meridian.menu_ui import (
     ClearFunction,
     InputFunction,
@@ -301,11 +302,15 @@ def _choose_source_ids(
     output: TextIO,
     clear_fn: ClearFunction,
     recovery_handler: Callable[[], None] | None = None,
+    use_review_handler: Callable[[], None] | None = None,
 ) -> tuple[str, ...] | None:
     """Select exact no-decision or prior-decision items, never implicitly."""
     candidates = _enumerate_candidates(review)
     existing = _enumerate_replaceable(review)
-    if not candidates and not existing and recovery_handler is None:
+    if (
+        not candidates and not existing and recovery_handler is None
+        and use_review_handler is None
+    ):
         clear_fn()
         print_menu_header(output, "Batch Eligibility — No Safe Candidates")
         write_lines(
@@ -335,9 +340,15 @@ def _choose_source_ids(
             "V. Review complete exception queue and roster coverage",
             "",
         )
+        if use_review_handler is not None:
+            write_lines(output, "U. Review what this assessment may count toward")
         print_standard_navigation(output)
         raw = read_choice(input_fn).strip()
         if _back(raw):
+            return None
+        if raw.casefold() == "u" and use_review_handler is not None:
+            use_review_handler()
+            # The read-only review refreshed authority; discard the old batch view.
             return None
         if raw.casefold() == "f":
             query = read_choice(input_fn, "Filter student or evidence label: ")
@@ -436,7 +447,10 @@ def _choose_source_ids(
             if selected:
                 return selected
             continue
-        write_lines(output, "Choose A, S, I, F, E, R, V, B, M, or Q.")
+        choices = "A, S, I, F, E, R, V, B, M, or Q"
+        if use_review_handler is not None:
+            choices = "A, S, I, F, E, R, V, U, B, M, or Q"
+        write_lines(output, f"Choose {choices}.")
         pause_for_user(input_fn)
 
 
@@ -879,6 +893,15 @@ def run_assessment_eligibility_menu(
         input_fn=input_fn,
         output=output,
         clear_fn=clear_fn,
+        use_review_handler=lambda: open_assessment_use_review(
+            workspace_root, prepared, grade_item.grade_item_id,
+            class_label=class_label,
+            assessment_title=assessment_title,
+            diagnostics=diagnostics,
+            input_fn=input_fn,
+            output=output,
+            clear_fn=clear_fn,
+        ),
         recovery_handler=lambda: _open_restart_recovery(
             workspace_root,
             session_context,
