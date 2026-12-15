@@ -8,6 +8,7 @@ from typing import cast
 
 from pds_core.academic_periods import AcademicPeriodRef
 from pds_core.publication_records import PublicationRecord
+from test_issue132_slice_b_effective_use import NOW, SOURCE, make_basis
 
 from meridian.effective_use_authority import CurrentGradeUseAuthority
 from meridian.evidence import (
@@ -34,7 +35,6 @@ from meridian.native_grade_use import (
     review_current_grade_use,
 )
 from meridian.projection_cache import AuthorizedProjectionSnapshot
-from test_issue132_slice_b_effective_use import NOW, SOURCE, make_basis
 
 STUDENT = "fictional_student"
 SCALE = NativeScale(

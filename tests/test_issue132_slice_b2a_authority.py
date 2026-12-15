@@ -11,13 +11,12 @@ from unittest.mock import Mock, patch
 
 from pds_core.academic_periods import AcademicPeriodRef
 from pds_core.publication_records import PublicationRecord
+from test_issue132_slice_b_effective_use import NOW, SOURCE, make_basis
 
 import meridian.effective_use_authority as authority
 from meridian.effective_academic_use import resolve_effective_use
 from meridian.evidence import StudentSubject
 from meridian.ingestion import PublicationAuthorizationDecision
-
-from test_issue132_slice_b_effective_use import NOW, SOURCE, make_basis
 
 STUDENT = "fictional_student"
 GRADE_ITEM = "fictional_grade_item"
