@@ -316,7 +316,7 @@ def load_current_grade_use_authority(
         membership=membership.decision if membership is not None else None,
         eligibility=selected.decision if selected is not None else None,
         selected_operative=(
-            eligibility.operative_included
+            eligibility.status == "included" and eligibility.operative_included
             if eligibility is not None
             else False
         ),

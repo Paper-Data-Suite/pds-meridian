@@ -352,6 +352,7 @@ def validate_wheel(path: str | Path) -> None:
         "meridian/evidence.py",
         "meridian/effective_academic_use.py",
         "meridian/effective_use_authority.py",
+        "meridian/native_grade_use.py",
         "meridian/evidence_eligibility.py",
         "meridian/evidence_eligibility_storage.py",
         "meridian/evidence_serialization.py",

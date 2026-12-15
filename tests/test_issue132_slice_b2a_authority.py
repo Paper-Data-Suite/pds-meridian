@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-import pytest
 from pds_core.academic_periods import AcademicPeriodRef
 from pds_core.publication_records import PublicationRecord
 
@@ -25,8 +26,7 @@ ROOT = Path("synthetic-not-opened")
 ACCESS = PublicationAuthorizationDecision(True, "fictional_access", "1")
 
 
-@pytest.fixture
-def read_ports(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+def make_ports(stack: ExitStack) -> SimpleNamespace:
     basis = make_basis()
     pub = PublicationRecord(
         "1", "publication_record", SOURCE.publication_id, SOURCE.work,
@@ -61,7 +61,7 @@ def read_ports(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     membership = SimpleNamespace(decision=basis.membership)
     eligibility = SimpleNamespace(
         selected=SimpleNamespace(decision=basis.eligibility),
-        operative_included=True,
+        status="included", operative_included=True,
     )
     dependencies = SimpleNamespace(
         grade_item=grade, registration=basis.publication_registration
@@ -84,7 +84,7 @@ def read_ports(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         ("load_canonical_publication_context", context),
     ):
         mocks[name] = Mock(return_value=value)
-        monkeypatch.setattr(authority, name, mocks[name])
+        stack.enter_context(patch.object(authority, name, mocks[name]))
     return SimpleNamespace(
         basis=basis, context=context, authorization=authorization, snapshot=snapshot,
         item=item, grade=grade, membership=membership, eligibility=eligibility,
@@ -99,115 +99,143 @@ def observe(ports: SimpleNamespace) -> authority.CurrentGradeUseAuthority:
     )
 
 
-def test_current_authority_still_does_not_grant_grade_use(
-    read_ports: SimpleNamespace,
-) -> None:
-    result = observe(read_ports)
-    assert result.basis.grade_item == read_ports.basis.grade_item
-    assert result.basis.membership == read_ports.basis.membership
-    assert result.basis.eligibility == read_ports.basis.eligibility
-    assert result.basis.selected_operative
-    assert result.basis.native_use == "unresolved"
-    assert not resolve_effective_use("standards_proficiency", result.basis).permitted
-    assert read_ports.authorizer.authorize.call_count == 2
-    calls = read_ports.authorizer.authorize.call_args_list
-    assert {call.args[0].operation for call in calls} == {
-        "project_evidence", "read_projection_cache"
-    }
-    assert all(call.args[0].purpose_id == "review_evidence" for call in calls)
-    assert all(call.args[0].requested_student_ids == (STUDENT,) for call in calls)
+class AuthorityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.ports = make_ports(stack)
 
+    def test_current_authority_still_does_not_grant_grade_use(self) -> None:
+        ports = self.ports
+        result = observe(ports)
+        self.assertEqual(result.basis.grade_item, ports.basis.grade_item)
+        self.assertEqual(result.basis.membership, ports.basis.membership)
+        self.assertEqual(result.basis.eligibility, ports.basis.eligibility)
+        self.assertTrue(result.basis.selected_operative)
+        self.assertEqual(result.basis.native_use, "unresolved")
+        self.assertFalse(
+            resolve_effective_use("standards_proficiency", result.basis).permitted
+        )
+        self.assertEqual(ports.authorizer.authorize.call_count, 2)
+        calls = ports.authorizer.authorize.call_args_list
+        self.assertEqual(
+            {call.args[0].operation for call in calls},
+            {"project_evidence", "read_projection_cache"},
+        )
+        self.assertTrue(
+            all(call.args[0].purpose_id == "review_evidence" for call in calls)
+        )
+        self.assertTrue(
+            all(call.args[0].requested_student_ids == (STUDENT,) for call in calls)
+        )
 
-@pytest.mark.parametrize(
-    ("change", "reason"),
-    [
-        ("denied", "access_denied"),
-        ("stale_projection", "source_changed"),
-        ("wrong_scope", "source_changed"),
-        ("wrong_student", "student_mismatch"),
-        ("changed_intent", "registration_changed"),
-    ],
-)
-def test_invalid_source_stops_before_academic_reads(
-    read_ports: SimpleNamespace, change: str, reason: str
-) -> None:
-    if change == "denied":
-        read_ports.snapshot.current_projection_authorization = (
-            PublicationAuthorizationDecision(
+    def _invalid_source(self, change: str, reason: str) -> None:
+        ports = self.ports
+        if change == "denied":
+            ports.snapshot.current_projection_authorization = (
+                PublicationAuthorizationDecision(
+                    False, "fictional_access", "1", ("authorization.denied",)
+                )
+            )
+        elif change == "stale_projection":
+            ports.snapshot.assessment.reusable_for_current_use = False
+        elif change == "wrong_scope":
+            ports.authorization.requested_student_ids = ()
+        elif change == "wrong_student":
+            ports.item.subject = StudentSubject("other_student")
+        else:
+            ports.context.current_registration = replace(
+                ports.context.current_registration, academic_intent="practice"
+            )
+        with self.assertRaises(authority.GradeUseAuthorityError) as error:
+            observe(ports)
+        self.assertEqual(error.exception.code, reason)
+        ports.mocks["load_current_grade_item_revision"].assert_not_called()
+        ports.mocks["resolve_current_evidence_eligibility"].assert_not_called()
+
+    def test_denied(self) -> None:
+        self._invalid_source("denied", "access_denied")
+
+    def test_stale_projection(self) -> None:
+        self._invalid_source("stale_projection", "source_changed")
+
+    def test_wrong_scope(self) -> None:
+        self._invalid_source("wrong_scope", "source_changed")
+
+    def test_wrong_student(self) -> None:
+        self._invalid_source("wrong_student", "student_mismatch")
+
+    def test_changed_intent(self) -> None:
+        self._invalid_source("changed_intent", "registration_changed")
+
+    def test_scope_cannot_be_broadened(self) -> None:
+        ports = self.ports
+        with self.assertRaises(authority.GradeUseAuthorityError) as error:
+            authority.load_current_grade_use_authority(
+                ROOT, SOURCE, GRADE_ITEM, STUDENT, PERIOD,
+                requested_student_ids=("other_student",),
+                diagnostics=ports.diagnostics,
+            )
+        self.assertEqual(error.exception.code, "outside_student_scope")
+        ports.mocks["load_authorized_projection_snapshot"].assert_not_called()
+
+    def _drift(self, port: str, values: tuple[object, ...], code: str) -> None:
+        ports = self.ports
+        ports.mocks[port].side_effect = [
+            getattr(ports, value) if isinstance(value, str) else value
+            for value in values
+        ]
+        with self.assertRaises(authority.GradeUseAuthorityError) as error:
+            observe(ports)
+        self.assertEqual(error.exception.code, code)
+
+    def test_calendar_drift(self) -> None:
+        self._drift(
+            "get_current_academic_period_calendar_revision", (1, 2),
+            "membership_changed",
+        )
+
+    def test_grade_item_drift(self) -> None:
+        self._drift(
+            "load_current_grade_item_revision", ("grade", None),
+            "membership_changed",
+        )
+
+    def test_membership_drift(self) -> None:
+        self._drift(
+            "load_current_grade_item_membership_decision", ("membership", None),
+            "membership_changed",
+        )
+
+    def test_eligibility_drift(self) -> None:
+        self._drift(
+            "resolve_current_evidence_eligibility", ("eligibility", None),
+            "eligibility_changed",
+        )
+
+    def test_reauthorization_change_blocks(self) -> None:
+        self.ports.authorizer.authorize.side_effect = [
+            ACCESS, PublicationAuthorizationDecision(
                 False, "fictional_access", "1", ("authorization.denied",)
             )
+        ]
+        with self.assertRaises(authority.GradeUseAuthorityError) as error:
+            observe(self.ports)
+        self.assertEqual(error.exception.code, "access_changed")
+
+    def test_missing_eligibility_remains_unresolved(self) -> None:
+        self.ports.mocks["resolve_current_evidence_eligibility"].return_value = (
+            SimpleNamespace(
+                selected=None, status="no_decision", operative_included=False
+            )
         )
-    elif change == "stale_projection":
-        read_ports.snapshot.assessment.reusable_for_current_use = False
-    elif change == "wrong_scope":
-        read_ports.authorization.requested_student_ids = ()
-    elif change == "wrong_student":
-        read_ports.item.subject = StudentSubject("other_student")
-    else:
-        read_ports.context.current_registration = replace(
-            read_ports.context.current_registration, academic_intent="practice"
+        result = observe(self.ports)
+        self.assertIsNone(result.basis.eligibility)
+        self.assertFalse(result.basis.selected_operative)
+        self.assertFalse(
+            resolve_effective_use("conventional_grade", result.basis).permitted
         )
-    with pytest.raises(authority.GradeUseAuthorityError) as error:
-        observe(read_ports)
-    assert error.value.code == reason
-    read_ports.mocks["load_current_grade_item_revision"].assert_not_called()
-    read_ports.mocks["resolve_current_evidence_eligibility"].assert_not_called()
 
 
-def test_scope_cannot_be_broadened(
-    read_ports: SimpleNamespace,
-) -> None:
-    with pytest.raises(authority.GradeUseAuthorityError) as error:
-        authority.load_current_grade_use_authority(
-            ROOT, SOURCE, GRADE_ITEM, STUDENT, PERIOD,
-            requested_student_ids=("other_student",),
-            diagnostics=read_ports.diagnostics,
-        )
-    assert error.value.code == "outside_student_scope"
-    read_ports.mocks["load_authorized_projection_snapshot"].assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("port", "values", "code"),
-    [
-        ("get_current_academic_period_calendar_revision", (1, 2), "membership_changed"),
-        ("load_current_grade_item_revision", ("grade", None), "membership_changed"),
-        (
-            "load_current_grade_item_membership_decision",
-            ("membership", None), "membership_changed",
-        ),
-        (
-            "resolve_current_evidence_eligibility",
-            ("eligibility", None), "eligibility_changed",
-        ),
-    ],
-)
-def test_current_pointer_drift_blocks(
-    read_ports: SimpleNamespace, port: str, values: tuple[object, ...], code: str
-) -> None:
-    read_ports.mocks[port].side_effect = [
-        getattr(read_ports, value) if isinstance(value, str) else value
-        for value in values
-    ]
-    with pytest.raises(authority.GradeUseAuthorityError) as error:
-        observe(read_ports)
-    assert error.value.code == code
-
-
-def test_reauthorization_change_blocks(read_ports: SimpleNamespace) -> None:
-    read_ports.authorizer.authorize.side_effect = [
-        ACCESS, PublicationAuthorizationDecision(
-            False, "fictional_access", "1", ("authorization.denied",)
-        )
-    ]
-    with pytest.raises(authority.GradeUseAuthorityError) as error:
-        observe(read_ports)
-    assert error.value.code == "access_changed"
-
-
-def test_missing_eligibility_remains_unresolved(read_ports: SimpleNamespace) -> None:
-    read_ports.mocks["resolve_current_evidence_eligibility"].return_value = None
-    result = observe(read_ports)
-    assert result.basis.eligibility is None
-    assert not result.basis.selected_operative
-    assert not resolve_effective_use("conventional_grade", result.basis).permitted
+if __name__ == "__main__":
+    unittest.main()
