@@ -241,6 +241,11 @@ class BatchEligibilityProgressStore:
             item
         ):
             raise BatchEligibilityProgressError("Progress link identity mismatch.")
+        if (
+            item.reviewed_candidate_sha256 is not None
+            and link.target_sha256 != item.reviewed_candidate_sha256
+        ):
+            raise BatchEligibilityProgressError("Reviewed candidate digest differs.")
         return link
 
     def load(
@@ -279,6 +284,10 @@ class BatchEligibilityProgressStore:
             or target.identity_sha256 != expected_id
             or target.expected_current_revision != item.witness.selected_revision
             or target.expected_current_sha256 != item.witness.selected_sha256
+            or (
+                item.reviewed_candidate_sha256 is not None
+                and target.candidate_sha256 != item.reviewed_candidate_sha256
+            )
             or not preview.make_current
         ):
             raise BatchEligibilityProgressError("#122 action differs from plan.")

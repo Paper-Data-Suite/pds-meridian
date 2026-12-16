@@ -157,6 +157,12 @@ def _plan_digest(plan: BatchEligibilityReviewPlan) -> str:
             for item in plan.items
         ],
     }
+    # Preserve existing legacy #125 plan identities.
+    if any(item.reviewed_candidate_sha256 is not None for item in plan.items):
+        content["reviewed_candidates"] = [
+            (item.source.item_id, item.reviewed_candidate_sha256)
+            for item in plan.items
+        ]
     encoded = json.dumps(
         content, ensure_ascii=True, separators=(",", ":"), sort_keys=True
     ).encode("utf-8")
@@ -299,6 +305,11 @@ def execute_batch_eligibility_plan(
             for item in plan.items
         ]
         return _finalize(plan, False, rows)
+    if plan.policy.policy_id.startswith("teacher_use_") or any(
+        item.reviewed_candidate_sha256 is not None for item in plan.items
+    ):
+        # The legacy executor cannot reproduce or activate explicit-use previews.
+        return _finalize(plan, True, rows, "explicit_use_activation_not_ready")
     if not isinstance(prepared, GuidedProjectionResult):
         raise BatchEligibilityExecutionError("Fresh authorized projection required.")
     if not isinstance(grade_item, GuidedEligibilityGradeItemChoice) or (

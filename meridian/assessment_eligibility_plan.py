@@ -256,8 +256,14 @@ class BatchEligibilityPlanItem:
     reviewed_eligibility_status: str | None
     reviewed_disposition: str | None
     reviewed_operative_included: bool
+    reviewed_candidate_sha256: str | None = None
 
     def __post_init__(self) -> None:
+        if self.reviewed_candidate_sha256 is not None and (
+            not isinstance(self.reviewed_candidate_sha256, str)
+            or _SHA256.fullmatch(self.reviewed_candidate_sha256) is None
+        ):
+            raise AssessmentEligibilityPlanError("Invalid reviewed candidate digest.")
         if self.source != self.witness.source:
             raise AssessmentEligibilityPlanError("Plan item/witness identity mismatch.")
         _disposition(self.disposition)
