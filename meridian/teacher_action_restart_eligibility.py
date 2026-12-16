@@ -22,6 +22,7 @@ from meridian.evidence_eligibility_storage import (
     list_evidence_eligibility_sources,
     load_current_evidence_eligibility_decision,
     load_evidence_eligibility_revision,
+    require_use_policy_activation_ready,
     validate_evidence_eligibility_dependencies,
 )
 from meridian.grade_item_membership_storage import (
@@ -229,6 +230,7 @@ class _RestartEligibilityPort:
             self.root, scope.class_id, scope.grade_item_id, source, target.revision
         )
         decision = stored.decision
+        require_use_policy_activation_ready(decision)
         if (
             stored.decision_sha256 != target.candidate_sha256
             or decision.class_id != scope.class_id

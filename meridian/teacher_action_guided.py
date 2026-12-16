@@ -25,6 +25,7 @@ from meridian.evidence_eligibility_storage import (
     list_evidence_eligibility_revisions,
     load_current_evidence_eligibility_decision,
     load_evidence_eligibility_revision,
+    require_use_policy_activation_ready,
     validate_evidence_eligibility_dependencies,
 )
 from meridian.grade_item_authoring_workflow import GradeItemAuthoringPreview
@@ -588,6 +589,7 @@ def prepare_eligibility_action(
     """Bind one teacher-chosen eligibility decision and authorized projection."""
     root = _root(root)
     candidate = authoring.decision
+    require_use_policy_activation_ready(candidate)
     class_id, gi, source = candidate.class_id, candidate.grade_item_id, candidate.source
     if candidate.actor.actor_id != actor.actor_id or candidate.actor.kind != "teacher":
         raise TeacherActionConflictError("Eligibility actor differs from review.")

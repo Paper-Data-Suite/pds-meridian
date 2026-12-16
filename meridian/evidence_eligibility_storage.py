@@ -921,6 +921,21 @@ def list_current_evidence_eligibility_for_items(
     )
 
 
+def require_use_policy_activation_ready(decision: EvidenceEligibilityDecision) -> None:
+    """Interlock #132 policy namespace until all consumers are qualified.
+
+    No environment flag or caller override. History/readback remains readable.
+    Reserve unknown versions in the same namespace as well as known policies.
+    """
+    if decision.policy is not None and decision.policy.policy_id.startswith(
+        "teacher_use_"
+    ):
+        raise EvidenceEligibilityDependencyError(
+            "Explicit assessment use is not ready to save or select. "
+            "Existing decisions remain unchanged."
+        )
+
+
 def write_evidence_eligibility_revision(
     workspace_root: str | Path,
     decision: EvidenceEligibilityDecision,
@@ -929,6 +944,7 @@ def write_evidence_eligibility_revision(
 ) -> EvidenceEligibilityRevisionWriteResult:
     """Persist one grounded immutable eligibility revision without selecting it."""
     candidate = validate_evidence_eligibility_decision(decision)
+    require_use_policy_activation_ready(candidate)
     root = _root(workspace_root)
     relation = evidence_eligibility_source_directory(
         root, candidate.class_id, candidate.grade_item_id, candidate.source
@@ -1124,6 +1140,7 @@ def select_evidence_eligibility_revision(
         target = load_evidence_eligibility_revision(
             root, class_value, item, validated_source, revision_number
         )
+        require_use_policy_activation_ready(target.decision)
         dependencies = validate_evidence_eligibility_dependencies(
             root,
             target.decision,
