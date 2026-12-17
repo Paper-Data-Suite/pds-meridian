@@ -25,6 +25,7 @@ from meridian.proficiency_mapping_storage import (
     StoredProficiencyScale,
     load_proficiency_scale_revision,
 )
+from meridian.standard_use_freshness import saved_standard_use_basis_changed
 from meridian.standards_proficiency import (
     StandardProficiencyCalculationPolicy,
     StandardProficiencyCalculationPolicyReference,
@@ -1014,6 +1015,7 @@ def write_standard_proficiency_result_revision(
             )
 
         _validate_result_dependencies_for_write(root, snapshot)
+        _require_unchanged_saved_use_basis(root, snapshot)
 
         history = list_standard_proficiency_result_revisions(
             root,
@@ -1339,6 +1341,7 @@ def select_standard_proficiency_result_revision(
                 target,
             )
 
+        _require_unchanged_saved_use_basis(root, target.snapshot)
         _atomic_write_pointer(
             root,
             standard_proficiency_result_current_path(
@@ -1372,6 +1375,18 @@ def select_standard_proficiency_result_revision(
         )
     finally:
         _remove_lock(lock)
+
+
+def _require_unchanged_saved_use_basis(
+    root: Path,
+    snapshot: StandardProficiencyResultSnapshot,
+) -> None:
+    """Reject detected drift, without treating metadata as authorization."""
+    if saved_standard_use_basis_changed(root, snapshot.inputs):
+        raise StandardProficiencyResultDependencyError(
+            "Academic-use basis changed or could not be verified. "
+            "Review evidence and recalculate before continuing."
+        )
 
 
 def _validate_result_dependencies_for_write(

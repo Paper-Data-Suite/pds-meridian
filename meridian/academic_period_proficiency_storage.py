@@ -59,6 +59,7 @@ from meridian.proficiency_mapping_storage import (
     StoredProficiencyScale,
     load_proficiency_scale_revision,
 )
+from meridian.standard_use_freshness import saved_standard_use_basis_changed
 from meridian.standards_proficiency_storage import (
     StandardProficiencyStorageError,
     load_standard_proficiency_result_revision,
@@ -1616,6 +1617,7 @@ def select_academic_period_proficiency_result_revision(
                 target,
             )
 
+        _require_unchanged_child_use_basis(root, target.snapshot)
         _atomic_write_pointer(
             root,
             academic_period_proficiency_result_current_path(
@@ -1724,6 +1726,39 @@ def _validate_result_dependencies_for_write(
 
     for entry in snapshot.inputs.entries:
         _validate_result_entry_dependencies(root, snapshot, entry)
+    _require_unchanged_child_use_basis(root, snapshot)
+
+
+def _require_unchanged_child_use_basis(
+    root: Path,
+    snapshot: AcademicPeriodProficiencyResultSnapshot,
+) -> None:
+    """Check exact upstream result use at a consequential storage boundary."""
+    for entry in snapshot.inputs.entries:
+        reference = entry.result_reference
+        if reference is None or entry.status == "period_scope_mismatch":
+            continue
+        try:
+            stored = load_standard_proficiency_result_revision(
+                root,
+                reference.class_id,
+                reference.grade_item_id,
+                reference.student_id,
+                reference.standard_id,
+                reference.result_revision,
+            )
+        except StandardProficiencyStorageError as error:
+            raise AcademicPeriodProficiencyResultDependencyError(
+                "Exact upstream proficiency result could not be verified."
+            ) from error
+        if (
+            stored.reference != reference
+            or saved_standard_use_basis_changed(root, stored.snapshot.inputs)
+        ):
+            raise AcademicPeriodProficiencyResultDependencyError(
+                "Upstream proficiency academic-use basis changed or could not "
+                "be verified. Review evidence and recalculate before continuing."
+            )
 
 
 def _validate_result_entry_dependencies(
