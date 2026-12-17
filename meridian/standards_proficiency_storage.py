@@ -931,6 +931,8 @@ def list_standard_proficiency_result_identities(
 def write_standard_proficiency_result_revision(
     workspace_root: str | Path,
     snapshot: StandardProficiencyResultSnapshot,
+    *,
+    currentness_check: Callable[[], object] | None = None,
 ) -> StandardProficiencyResultWriteResult:
     "Persist one immutable result revision without selecting it."
 
@@ -1050,6 +1052,8 @@ def write_standard_proficiency_result_revision(
             except StandardProficiencyValidationError as error:
                 raise StandardProficiencyStorageConflictError(str(error)) from error
 
+        if currentness_check is not None:
+            currentness_check()
         _write_revision_pair(
             target,
             digest_target,

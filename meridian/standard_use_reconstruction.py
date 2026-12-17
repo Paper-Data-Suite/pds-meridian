@@ -191,3 +191,52 @@ def assess_bounded_saved_standard_use(
         ValueError,
     ):
         return _changed_inputs()
+
+
+
+class ReviewedStandardUseChangedError(RuntimeError):
+    """The exact reviewed calculation cannot be authorized again."""
+
+
+def require_reviewed_standard_use(
+    workspace_root: str | Path,
+    result: StandardProficiencyResultSnapshot,
+    reviewed_bindings: tuple[StandardAggregationCandidateBinding, ...],
+    *,
+    diagnostics: DiagnosticsDependencies,
+) -> None:
+    """Reauthorize the explicit live review scope; never infer it from history.
+
+    A single live review supplies the candidate set and one exact authorization
+    scope. Mixed scopes require separate review rather than scope widening.
+    This validates that bounded review, not undiscovered class-wide sources.
+    """
+    if not reviewed_bindings:
+        raise ReviewedStandardUseChangedError(
+            "Review the current evidence before saving proficiency."
+        )
+    authorization = reviewed_bindings[0].authorized_snapshot.stored.snapshot.authorization
+    purpose = authorization.purpose_id
+    students = authorization.requested_student_ids
+    for binding in reviewed_bindings:
+        scope = binding.authorized_snapshot.stored.snapshot.authorization
+        if scope.purpose_id != purpose or scope.requested_student_ids != students:
+            raise ReviewedStandardUseChangedError(
+                "Evidence authorization scopes differ. Review the evidence again."
+            )
+    candidates = tuple(
+        CurrentStandardUseCandidate(binding.source, binding.mapping_profile)
+        for binding in reviewed_bindings
+    )
+    freshness = assess_bounded_saved_standard_use(
+        workspace_root,
+        result,
+        candidates,
+        authorization_purpose_id=purpose,
+        requested_student_ids=students,
+        diagnostics=diagnostics,
+    )
+    if freshness.status != "current":
+        raise ReviewedStandardUseChangedError(
+            "Evidence access or calculation inputs changed. Review and recalculate."
+        )

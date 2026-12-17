@@ -552,12 +552,19 @@ def default_grade_item_proficiency_action_dependencies(
             diagnostics=active,
         )
 
+    def commit(
+        root: Path, preview: CalculationResultPersistencePreview
+    ) -> CalculationResultPersistenceWorkflowResult:
+        return commit_calculation_result_persistence_preview(
+            root, preview, diagnostics=active
+        )
+
     return GradeItemProficiencyActionDependencies(
         clock=_utc_now,
         diagnostics=active,
         preview_builder=build,
         persistence_previewer=_preview_result_persistence,
-        persistence_committer=commit_calculation_result_persistence_preview,
+        persistence_committer=commit,
         selection_previewer=preview_calculation_result_selection,
         selection_committer=commit_calculation_result_selection_preview,
     )

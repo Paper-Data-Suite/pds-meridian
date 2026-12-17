@@ -11,6 +11,11 @@ from meridian.calculation_preview_assembly_workflow import (
     CalculationPreviewAssemblyError,
     build_bounded_calculation_preview,
 )
+from meridian.diagnostics import DiagnosticsDependencies
+from meridian.standard_use_reconstruction import (
+    ReviewedStandardUseChangedError,
+    require_reviewed_standard_use,
+)
 from meridian.standards_proficiency import (
     MAXIMUM_STANDARD_PROFICIENCY_ACTOR_ID_LENGTH,
     StandardProficiencyResultSnapshot,
@@ -169,6 +174,8 @@ def preview_calculation_result_persistence(
 def commit_calculation_result_persistence_preview(
     workspace_root: str | Path,
     preview: CalculationResultPersistencePreview,
+    *,
+    diagnostics: DiagnosticsDependencies | None = None,
 ) -> CalculationResultPersistenceWorkflowResult:
     """Live-revalidate the exact reviewed calculation, then write only it."""
     if not isinstance(preview, CalculationResultPersistencePreview):
@@ -177,6 +184,22 @@ def commit_calculation_result_persistence_preview(
         )
 
     reviewed = preview.reviewed
+
+    def check_currentness() -> None:
+        if diagnostics is None:
+            raise CalculationResultPersistenceStaleError(
+                "Current evidence authorization is required."
+            )
+        try:
+            require_reviewed_standard_use(
+                workspace_root, preview.candidate, reviewed.bindings,
+                diagnostics=diagnostics,
+            )
+        except ReviewedStandardUseChangedError as error:
+            raise CalculationResultPersistenceStaleError(str(error)) from error
+
+    if diagnostics is not None:
+        check_currentness()
     try:
         fresh = build_bounded_calculation_preview(
             workspace_root,
@@ -239,10 +262,16 @@ def commit_calculation_result_persistence_preview(
         )
 
     try:
-        write_result = write_standard_proficiency_result_revision(
-            workspace_root,
-            preview.candidate,
-        )
+        if diagnostics is None:
+            # Legacy direct caller; metadata guard remains mandatory in storage.
+            write_result = write_standard_proficiency_result_revision(
+                workspace_root, preview.candidate
+            )
+        else:
+            write_result = write_standard_proficiency_result_revision(
+                workspace_root, preview.candidate,
+                currentness_check=check_currentness,
+            )
         selected_after = get_current_standard_proficiency_result_revision(
             workspace_root,
             preview.candidate.class_id,

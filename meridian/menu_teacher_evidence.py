@@ -363,7 +363,7 @@ def default_teacher_evidence_inbox_menu_dependencies(
         )
 
     standards_dependencies = GuidedStandardsDependencies()
-    proficiency_dependencies = GuidedProficiencyDependencies()
+    proficiency_dependencies = GuidedProficiencyDependencies(diagnostics=active)
 
     def handle_standards(
         root: Path,

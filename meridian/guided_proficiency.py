@@ -27,6 +27,7 @@ from meridian.calculation_result_selection_workflow import (
     commit_calculation_result_selection_preview,
     preview_calculation_result_selection,
 )
+from meridian.diagnostics import DiagnosticsDependencies
 from meridian.evidence import EvidenceItem
 from meridian.evidence_eligibility import EvidenceSourceReference
 from meridian.guided_projection import GuidedProjectionResult
@@ -169,6 +170,7 @@ class GuidedProficiencyDependencies:
         load_current_standard_proficiency_result
     )
     clock: Callable[[], datetime] = _utc_now
+    diagnostics: DiagnosticsDependencies | None = None
 
 
 def _humanize(value: str) -> str:
@@ -424,6 +426,10 @@ def commit_guided_proficiency_result(
     dependencies: GuidedProficiencyDependencies,
 ) -> CalculationResultPersistenceWorkflowResult:
     try:
+        if dependencies.diagnostics is not None:
+            return dependencies.persistence_committer(
+                Path(workspace_root), preview, diagnostics=dependencies.diagnostics
+            )
         return dependencies.persistence_committer(
             Path(workspace_root),
             preview,
@@ -461,8 +467,13 @@ def commit_guided_proficiency_selection(
     preview: CalculationResultSelectionPreview,
     *,
     dependencies: GuidedProficiencyDependencies,
+    currentness_check: Callable[[], object] | None = None,
 ) -> CalculationResultSelectionWorkflowResult:
     try:
+        if currentness_check is not None:
+            return dependencies.selection_committer(
+                Path(workspace_root), preview, currentness_check=currentness_check
+            )
         return dependencies.selection_committer(
             Path(workspace_root),
             preview,

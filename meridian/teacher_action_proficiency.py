@@ -28,6 +28,10 @@ from meridian.guided_proficiency import (
     preview_guided_proficiency_selection,
 )
 from meridian.proficiency_mapping_storage import load_current_proficiency_scale
+from meridian.standard_use_reconstruction import (
+    ReviewedStandardUseChangedError,
+    require_reviewed_standard_use,
+)
 from meridian.standards_proficiency import (
     standard_proficiency_result_snapshot_to_json_bytes,
 )
@@ -135,8 +139,21 @@ def prepare_proficiency_result_action(
             "Proficiency result revision changed after review."
         )
 
+    def check_currentness() -> None:
+        if dependencies.diagnostics is None:
+            raise TeacherActionConflictError("Current evidence authorization is required.")
+        try:
+            require_reviewed_standard_use(
+                root, candidate, reviewed.bindings,
+                diagnostics=dependencies.diagnostics,
+            )
+        except ReviewedStandardUseChangedError as error:
+            raise TeacherActionConflictError(str(error)) from error
+
     def validate() -> None:
         _actor_now(actor)
+        if dependencies.diagnostics is not None:
+            check_currentness()
         fresh_member = load_current_grade_item_membership_decision(
             root, class_id, gi, work
         )
@@ -261,9 +278,15 @@ def prepare_proficiency_result_action(
             raise TeacherActionConflictError(
                 "Exact proficiency selection baseline changed."
             )
-        result = commit_guided_proficiency_selection(
-            root, preview, dependencies=dependencies
-        )
+        if dependencies.diagnostics is not None:
+            result = commit_guided_proficiency_selection(
+                root, preview, dependencies=dependencies,
+                currentness_check=check_currentness,
+            )
+        else:
+            result = commit_guided_proficiency_selection(
+                root, preview, dependencies=dependencies
+            )
         if result.selected_result_sha256 != digest:
             raise TeacherActionConflictError(
                 "Proficiency CAS selected another result digest."

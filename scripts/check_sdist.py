@@ -473,6 +473,7 @@ REQUIRED_MEMBERS = frozenset(
         "tests/test_issue132_slice_e3a_saved_use_freshness.py",
         "tests/test_issue132_slice_e3b_bounded_reconstruction.py",
         "tests/test_issue132_slice_e3c1_storage_use.py",
+        "tests/test_issue132_slice_e3c2_reviewed_authorization.py",
         "tests/test_evidence_eligibility_storage.py",
         "tests/test_evidence_eligibility_package_boundaries.py",
         "tests/test_grade_item_membership_storage.py",
