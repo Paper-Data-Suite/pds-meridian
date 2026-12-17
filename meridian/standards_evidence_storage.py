@@ -11,6 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
+from pds_core.academic_work_registration_storage import (
+    AcademicWorkRegistrationStorageError,
+    load_current_academic_work_registration,
+)
 from pds_core.class_metadata import (
     ClassMetadata,
     ClassMetadataError,
@@ -43,12 +47,14 @@ from meridian.attempt_selection_storage import (
     AttemptSelectionStorageError,
     resolve_current_attempt_selection,
 )
+from meridian.effective_academic_use import EffectiveUseBasis, resolve_effective_use
 from meridian.evidence_eligibility import (
     EvidenceSourceReference,
     validate_evidence_source_reference,
 )
 from meridian.evidence_eligibility_storage import (
     EvidenceEligibilityDependencyError,
+    EvidenceEligibilityResolution,
     EvidenceEligibilityStorageError,
     resolve_current_evidence_eligibility,
     validate_authorized_evidence_source,
@@ -63,6 +69,7 @@ from meridian.grade_item_storage import (
     StoredGradeItemRevision,
     load_current_grade_item_revision,
 )
+from meridian.native_grade_use import assess_native_grade_candidate
 from meridian.proficiency_mapping import (
     NativeValueMappingProfileReference,
     ProficiencyScaleReference,
@@ -1143,6 +1150,99 @@ def resolve_current_standard_evidence_association(
     )
 
 
+def _standards_academic_use_restriction(
+    root: Path,
+    source: EvidenceSourceReference,
+    item: EvidenceItem | None,
+    student: str,
+    grade_item_id: str,
+    membership: StoredGradeItemMembershipDecision | None,
+    eligibility: EvidenceEligibilityResolution | None,
+    snapshot: AuthorizedProjectionSnapshot,
+) -> Literal["not_included", "unresolved"] | None:
+    """Restrict existing admission; no new grant or legacy migration."""
+    if item is None:
+        return "unresolved"
+    scope = snapshot.stored.snapshot.authorization
+    if (
+        not snapshot.cache_read_authorization.allowed
+        or not snapshot.current_projection_authorization.allowed
+        or (scope.requested_student_ids and student not in scope.requested_student_ids)
+    ):
+        return "unresolved"
+    context = snapshot.current_context
+    try:
+        current = load_current_academic_work_registration(root, source.work)
+    except AcademicWorkRegistrationStorageError:
+        return "unresolved"
+    if (
+        current is None
+        or current.work != source.work
+        or current != context.referenced_registration
+        or current != context.current_registration
+        or current != item.provenance.registration
+        or current.lifecycle not in ("active", "closed")
+    ):
+        return "unresolved"
+    # Known non-grade purpose does not depend on a #29 Include or mapping.
+    if current.academic_intent not in ("formative", "summative"):
+        return "not_included"
+    if membership is None:
+        return None  # preserve existing unresolved membership/eligibility path
+    if (
+        membership.decision.work_reference.work != source.work
+        or membership.decision.work_reference.registration_revision
+        != current.registration_revision
+    ):
+        return "unresolved"
+    if eligibility is None or not eligibility.operative_included:
+        return None
+    if eligibility.selected is None:
+        return "unresolved"
+    decision = eligibility.selected.decision
+    policy = decision.policy
+    if policy is None or not policy.policy_id.startswith("teacher_use_"):
+        return None  # legacy compatibility reviewed separately in E5
+    try:
+        grade = load_current_grade_item_revision(
+            root, source.work.class_id, grade_item_id
+        )
+    except GradeItemStorageError:
+        grade = None
+    observed = eligibility.current_source_state
+    native = assess_native_grade_candidate("standards_proficiency", item, student)
+    result = resolve_effective_use(
+        "standards_proficiency",
+        EffectiveUseBasis(
+            source=source,
+            publication_registration=context.referenced_registration,
+            current_registration=current,
+            source_state=observed.state if observed is not None else "unverifiable",
+            authorization="allowed",
+            native_use=native.observation,
+            descriptive_use="unresolved",
+            feedback_oriented=False,
+            grade_item=grade.revision if grade is not None else None,
+            membership=membership.decision,
+            eligibility=decision,
+            selected_operative=(
+                eligibility.status == "included"
+                and snapshot.assessment.reusable_for_current_use
+                and context.canonical_state == "current_selectable"
+            ),
+        ),
+    )
+    if result.permitted:
+        return None
+    if result.reason in (
+        "policy_scope_disallows_use",
+        "native_use_unsupported",
+        "grade_item_purpose_mismatch",
+    ):
+        return "not_included"
+    return "unresolved"
+
+
 def resolve_standard_aggregation_candidate(
     workspace_root: str | Path,
     class_id: str,
@@ -1235,11 +1335,19 @@ def resolve_standard_aggregation_candidate(
         else:
             eligibility_state = "not_included"
 
+    academic_use_restriction = _standards_academic_use_restriction(
+        root, source, evidence_item, student, item_id, membership, eligibility,
+        binding.authorized_snapshot,
+    )
+    if academic_use_restriction is not None:
+        eligibility_state = academic_use_restriction
+
     attempt_reference: AggregationDecisionReference | None = None
     reassessment_reference: AggregationDecisionReference | None = None
-    resolved_attempt = binding.attempt
+    resolved_attempt = binding.attempt if academic_use_restriction is None else None
     if (
-        resolved_attempt is None
+        academic_use_restriction is None
+        and resolved_attempt is None
         and evidence_item is not None
         and evidence_item.subject is not None
         and evidence_item.subject.student_id == student
@@ -1248,7 +1356,8 @@ def resolve_standard_aggregation_candidate(
             evidence_item, source, student
         )
     if (
-        binding.attempt is not None
+        academic_use_restriction is None
+        and binding.attempt is not None
         and evidence_item is not None
         and evidence_item.subject is not None
     ):
@@ -1337,7 +1446,11 @@ def resolve_standard_aggregation_candidate(
                     reassessment_state = "noncontributing"
 
     mapping_outcome = None
-    if binding.mapping_profile is not None and evidence_item is not None:
+    if (
+        academic_use_restriction is None
+        and binding.mapping_profile is not None
+        and evidence_item is not None
+    ):
         profile_ref = binding.mapping_profile
         try:
             stored_profile = load_mapping_profile_revision(
@@ -1409,6 +1522,7 @@ def resolve_standard_aggregation_candidate(
         reassessment_reference=reassessment_reference,
         association_reference=association.reference,
         mapping_outcome=mapping_outcome,
+        academic_use_restriction=academic_use_restriction,
     )
 
 

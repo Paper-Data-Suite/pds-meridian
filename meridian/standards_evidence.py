@@ -396,6 +396,7 @@ class ResolvedStandardAggregationCandidate:
     reassessment_reference: AggregationDecisionReference | None = None
     association_reference: StandardEvidenceAssociationReference | None = None
     mapping_outcome: NativeValueMappingOutcome | None = None
+    academic_use_restriction: Literal["not_included", "unresolved"] | None = None
 
     def __post_init__(self) -> None:
         source = validate_evidence_source_reference(self.source)
@@ -428,6 +429,14 @@ class ResolvedStandardAggregationCandidate:
             "standard_unresolved",
         }:
             raise StandardsEvidenceValidationError("unsupported association_state.")
+        if self.academic_use_restriction is not None and (
+            self.academic_use_restriction not in {"not_included", "unresolved"}
+            or self.academic_use_restriction != self.eligibility_state
+            or self.mapping_outcome is not None
+            or self.attempt_state != "not_applicable"
+            or self.reassessment_state != "not_applicable"
+        ):
+            raise StandardsEvidenceValidationError("Invalid academic-use restriction.")
         if self.eligibility_state not in {"included", "not_included", "unresolved"}:
             raise StandardsEvidenceValidationError("unsupported eligibility_state.")
         if self.attempt_state not in {
@@ -1096,6 +1105,10 @@ def _entry_for_candidate(
         reason = "nonstudent_target"
     elif candidate.subject_student_id != student_id:
         reason = "student_mismatch"
+    elif candidate.academic_use_restriction == "not_included":
+        reason = "eligibility_not_included"
+    elif candidate.academic_use_restriction == "unresolved":
+        reason = "eligibility_unresolved"
     elif candidate.association_state == "no_decision":
         reason = "association_unresolved"
     elif candidate.association_state == "not_associated":
