@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from meridian.diagnostics import DiagnosticsDependencies
+from meridian.standard_use_inventory import current_association_inventory_covered
 from meridian.evidence_eligibility import EvidenceSourceReference, evidence_source_key
 from meridian.grade_item_storage import GradeItemStorageError
 from meridian.proficiency_mapping import NativeValueMappingProfileReference
@@ -165,6 +166,11 @@ def assess_bounded_saved_standard_use(
                     attempt=None,
                 )
             )
+
+        if not current_association_inventory_covered(
+            workspace_root, result, frozenset(keys), snapshots
+        ):
+            return _changed_inputs()
 
         current = resolve_standard_aggregation_inputs(
             workspace_root,

@@ -28,7 +28,9 @@ class SavedUseFreshnessTests(unittest.TestCase):
         )
         self.inputs = Mock(grade_item=self.basis, entries=(self.entry,))
         self.grade = Mock(
-            revision=Mock(grade_item_revision=1, purpose="standards_proficiency"),
+            revision=Mock(
+                grade_item_revision=1, purpose="standards_proficiency", status="active"
+            ),
             revision_sha256="grade",
         )
         self.registration = Mock(

@@ -56,6 +56,7 @@ def saved_standard_use_basis_changed(
             grade is None
             or grade.revision.grade_item_revision != basis.grade_item_revision
             or grade.revision_sha256 != basis.grade_item_revision_sha256
+            or grade.revision.status != "active"
             or grade.revision.purpose
             not in ("standards_proficiency", "standards_and_conventional")
         ):

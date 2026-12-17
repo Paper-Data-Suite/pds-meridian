@@ -46,6 +46,7 @@ class BoundedStandardUseTests(unittest.TestCase):
             load_current_proficiency_scale=Mock(return_value=self.scale),
             load_authorized_projection_snapshot=self.loader,
             StandardAggregationCandidateBinding=Mock(),
+            current_association_inventory_covered=Mock(return_value=True),
             resolve_standard_aggregation_inputs=self.resolver,
             assess_standard_proficiency_result_freshness=self.comparator,
         )

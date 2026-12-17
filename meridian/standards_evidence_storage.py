@@ -820,16 +820,16 @@ def list_standard_evidence_association_identities(
         if (
             decision.association_revision != 1
             or decision.class_id != class_value
-            or decision.grade_item_id != item
             or relation.name
             != standard_evidence_association_key(
-                class_value, item, decision.source, decision.standard_id
+                class_value, decision.grade_item_id, decision.source, decision.standard_id
             )
         ):
             raise StandardsEvidenceStorageIntegrityError(
                 "Identity and association collection path disagree."
             )
-        entries.append((decision.source, decision.standard_id))
+        if decision.grade_item_id == item:
+            entries.append((decision.source, decision.standard_id))
     return tuple(
         sorted(
             entries,
