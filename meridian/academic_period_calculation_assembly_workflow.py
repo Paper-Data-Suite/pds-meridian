@@ -34,6 +34,7 @@ from meridian.grade_item_membership_storage import (
     load_grade_item_membership_revision,
 )
 from meridian.grade_item_storage import GradeItemStorageError, load_grade_item_revision
+from meridian.standard_use_freshness import saved_standard_use_basis_changed
 from meridian.standards_evidence import GradeItemAggregationBasis
 from meridian.standards_proficiency_storage import (
     StandardProficiencyStorageError,
@@ -261,6 +262,13 @@ def build_bounded_academic_period_calculation_preview(
             if stored_result.result_sha256 != spec.result_sha256:
                 raise AcademicPeriodCalculationAssemblyDependencyError(
                     "Exact #34 result SHA-256 does not match the supplied result."
+                )
+            if saved_standard_use_basis_changed(
+                workspace_root, stored_result.snapshot.inputs
+            ):
+                raise AcademicPeriodCalculationAssemblyDependencyError(
+                    "Grade Item proficiency academic-use basis changed or could not "
+                    "be verified. Review evidence and recalculate before continuing."
                 )
             result_snapshot = stored_result.snapshot
 

@@ -48,6 +48,7 @@ from meridian.proficiency_mapping_storage import (
     ProficiencyMappingStorageError,
     load_current_proficiency_scale,
 )
+from meridian.standard_use_freshness import saved_standard_use_basis_changed
 from meridian.standards_proficiency_storage import (
     StandardProficiencyStorageError,
     load_current_standard_proficiency_result,
@@ -322,6 +323,13 @@ def assess_selected_academic_period_proficiency_result_freshness(
                 else current_grade_item_result.reference
             )
             if current_reference != entry.result_reference:
+                inputs_changed = True
+            elif (
+                current_grade_item_result is not None
+                and saved_standard_use_basis_changed(
+                    workspace_root, current_grade_item_result.snapshot.inputs
+                )
+            ):
                 inputs_changed = True
     except (
         AcademicPeriodProficiencyStorageError,
