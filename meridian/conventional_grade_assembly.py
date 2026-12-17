@@ -22,6 +22,11 @@ from pds_core.academic_periods import (
     AcademicPeriodValidationError,
     validate_academic_period_ref,
 )
+from pds_core.academic_work_registration_storage import (
+    AcademicWorkRegistrationStorageError,
+    load_current_academic_work_registration,
+)
+from pds_core.academic_work_registrations import AcademicWorkRegistration
 from pds_core.identifiers import IdentifierValidationError, validate_identifier
 from pds_core.routing_models import (
     ModuleWorkRef,
@@ -43,6 +48,7 @@ from meridian.conventional_grade import (
     create_conventional_grade_calculation_input,
     resolve_conventional_grade_item_input,
 )
+from meridian.effective_academic_use import EffectiveUseBasis, resolve_effective_use
 from meridian.evidence import (
     EvidenceItem,
     NativePointValue,
@@ -63,7 +69,11 @@ from meridian.grade_item_membership_storage import (
     list_grade_item_membership_work_refs,
     load_current_grade_item_membership_decision,
 )
-from meridian.grade_item_storage import GradeItemStorageError, load_grade_item_revision
+from meridian.grade_item_storage import (
+    GradeItemStorageError,
+    load_current_grade_item_revision,
+    load_grade_item_revision,
+)
 from meridian.grade_policy import (
     ConventionalGradeConfiguration,
     GradePolicyItemParticipation,
@@ -79,6 +89,7 @@ from meridian.grade_policy_storage import (
     StoredGradePolicyRevision,
     load_grade_policy_revision,
 )
+from meridian.native_grade_use import assess_native_grade_candidate
 from meridian.projection_cache import AuthorizedProjectionSnapshot
 from meridian.reassessment_storage import (
     ReassessmentResolution,
@@ -696,6 +707,15 @@ def _assemble_policy_item(
             ),
             None,
         )
+        if work_spec is not None:
+            matched_spec_keys.add(work_key)
+        registration, intent_signal = _current_work_grade_intent(
+            root, stored_membership
+        )
+        if intent_signal is not None:
+            signals.append(intent_signal)
+            continue
+        assert registration is not None
         if work_spec is None:
             signals.append(
                 _StateSignal(
@@ -706,7 +726,6 @@ def _assemble_policy_item(
                 )
             )
             continue
-        matched_spec_keys.add(work_key)
         if work_spec.status == "missing":
             signals.append(
                 _StateSignal(
@@ -735,6 +754,7 @@ def _assemble_policy_item(
             student_id=student_id,
             work=work,
             membership=stored_membership,
+            registration=registration,
             snapshots=work_spec.authorized_snapshots,
         )
         points.extend(work_points)
@@ -797,6 +817,112 @@ def _assemble_policy_item(
     )
 
 
+def _current_work_grade_intent(
+    root: Path,
+    membership: StoredGradeItemMembershipDecision,
+) -> tuple[AcademicWorkRegistration | None, _StateSignal | None]:
+    """Classify work before absence can be treated as missing or zero."""
+    reference = membership.decision.work_reference
+    provenance = (_membership_provenance(membership),)
+    try:
+        current = load_current_academic_work_registration(root, reference.work)
+    except AcademicWorkRegistrationStorageError:
+        current = None
+    if (
+        current is None
+        or current.work != reference.work
+        or current.registration_revision != reference.registration_revision
+    ):
+        return None, _StateSignal(
+            "unresolved", "academic_use_registration_changed", provenance, True
+        )
+    if current.lifecycle not in ("active", "closed"):
+        return None, _StateSignal(
+            "unresolved", "academic_use_registration_inactive", provenance, True
+        )
+    if current.academic_intent not in ("formative", "summative"):
+        return current, _StateSignal(
+            "not_applicable", "academic_use_non_grade_work", provenance, False
+        )
+    return current, None
+
+
+def _explicit_conventional_use_signal(
+    root: Path,
+    item: EvidenceItem,
+    source: EvidenceSourceReference,
+    resolution: EvidenceEligibilityResolution,
+    membership: StoredGradeItemMembershipDecision,
+    registration: AcademicWorkRegistration,
+    snapshot: AuthorizedProjectionSnapshot,
+    student_id: str,
+    provenance: tuple[ConventionalGradeProvenanceReference, ...],
+) -> _StateSignal | None:
+    """Restrict operative admission under explicit #132 policy references.
+
+    The caller supplies an authorized snapshot, not a fresh authorization
+    port. Legacy policy compatibility and live reauthorization remain
+    separate gates; explicit-use activation is still interlocked.
+    """
+    if not resolution.operative_included or resolution.selected is None:
+        return None
+    decision = resolution.selected.decision
+    policy = decision.policy
+    if policy is None or not policy.policy_id.startswith("teacher_use_"):
+        return None
+    try:
+        grade = load_current_grade_item_revision(
+            root, decision.class_id, decision.grade_item_id
+        )
+    except GradeItemStorageError:
+        grade = None
+    context = snapshot.current_context
+    observed = resolution.current_source_state
+    scope = snapshot.stored.snapshot.authorization
+    access = (
+        snapshot.cache_read_authorization.allowed
+        and snapshot.current_projection_authorization.allowed
+        and (
+            not scope.requested_student_ids or student_id in scope.requested_student_ids
+        )
+    )
+    native = assess_native_grade_candidate("conventional_grade", item, student_id)
+    basis = EffectiveUseBasis(
+        source=source,
+        publication_registration=context.referenced_registration,
+        current_registration=registration,
+        source_state=observed.state if observed is not None else "unverifiable",
+        authorization="allowed" if access else "blocked",
+        native_use=native.observation,
+        descriptive_use="unresolved",
+        feedback_oriented=False,
+        grade_item=grade.revision if grade is not None else None,
+        membership=membership.decision,
+        eligibility=decision,
+        selected_operative=(
+            resolution.status == "included"
+            and snapshot.assessment.reusable_for_current_use
+            and context.canonical_state == "current_selectable"
+            and item.provenance.registration == context.referenced_registration
+            and context.current_registration == registration
+        ),
+    )
+    result = resolve_effective_use("conventional_grade", basis)
+    if result.permitted:
+        return None
+    state: ConventionalGradeItemState = (
+        "not_applicable"
+        if result.reason == "policy_scope_disallows_use"
+        else "unresolved"
+    )
+    return _StateSignal(
+        state,
+        f"academic_use_{result.reason}",
+        provenance,
+        isinstance(item.value, NativePointValue) and state == "unresolved",
+    )
+
+
 def _assemble_available_work(
     *,
     root: Path,
@@ -805,6 +931,7 @@ def _assemble_available_work(
     student_id: str,
     work: ModuleWorkRef,
     membership: StoredGradeItemMembershipDecision,
+    registration: AcademicWorkRegistration,
     snapshots: tuple[AuthorizedProjectionSnapshot, ...],
 ) -> tuple[
     tuple[_PointObservation, ...],
@@ -820,8 +947,20 @@ def _assemble_available_work(
     eligibility: dict[EvidenceSourceReference, EvidenceEligibilityResolution] = {}
     signals: list[_StateSignal] = []
     nonstudent_seen = False
+    compatible_snapshots: list[AuthorizedProjectionSnapshot] = []
+    restricted_sources: set[EvidenceSourceReference] = set()
+    grade_scope_excluded_points: set[EvidenceSourceReference] = set()
 
     for snapshot in snapshots:
+        if snapshot.current_context.referenced_registration != registration:
+            signals.append(
+                _StateSignal(
+                    "unresolved", "academic_use_publication_registration_changed",
+                    (membership_ref,), True,
+                )
+            )
+            continue
+        compatible_snapshots.append(snapshot)
         inventory = snapshot.stored.snapshot.inventory
         if any(item.subject is None for item in inventory.items):
             nonstudent_seen = True
@@ -850,9 +989,43 @@ def _assemble_available_work(
             if resolution.selected is not None:
                 source_refs.append(_eligibility_provenance(source, resolution))
             source_provenance[source] = _merge_provenance(tuple(source_refs))
-            signal = _eligibility_signal(item, resolution, source_provenance[source])
+            signal = _explicit_conventional_use_signal(
+                root, item, source, resolution, membership, registration,
+                snapshot, student_id, source_provenance[source],
+            )
+            if signal is not None:
+                restricted_sources.add(source)
+                if (
+                    signal.state == "not_applicable"
+                    and isinstance(item.value, NativePointValue)
+                ):
+                    grade_scope_excluded_points.add(source)
+            else:
+                signal = _eligibility_signal(
+                    item, resolution, source_provenance[source]
+                )
             if signal is not None:
                 signals.append(signal)
+
+    # All point-bearing rows explicitly outside this use: do not demand
+    # conventional attempt selection or treat metadata as missing work.
+    point_sources = {
+        source for source, item in source_items.items()
+        if isinstance(item.value, NativePointValue)
+    }
+    if (
+        point_sources
+        and point_sources == grade_scope_excluded_points
+        and not any(signal.blocks_numeric for signal in signals)
+    ):
+        return (
+            (),
+            tuple(signal for signal in signals if signal.state == "not_applicable"),
+            _merge_provenance(
+                (membership_ref,),
+                tuple(ref for refs in source_provenance.values() for ref in refs),
+            ),
+        )
 
     snapshot_resolutions = tuple(
         _resolve_snapshot_reassessment(
@@ -863,7 +1036,7 @@ def _assemble_available_work(
             student_id=student_id,
             snapshot=snapshot,
         )
-        for snapshot in snapshots
+        for snapshot in compatible_snapshots
     )
     attempt_allowed, attempt_signal, decision_provenance = _resolve_work_attempt_scope(
         snapshot_resolutions
@@ -874,7 +1047,7 @@ def _assemble_available_work(
     operative_sources = {
         source
         for source, resolution in eligibility.items()
-        if resolution.operative_included
+        if resolution.operative_included and source not in restricted_sources
     }
     allowed_sources = operative_sources
     if attempt_allowed is not None:
@@ -1125,7 +1298,16 @@ def _strongest_state(
     *,
     default: ConventionalGradeItemState,
 ) -> ConventionalGradeItemState:
-    present = {signal.state for signal in signals}
+    # A non-grade work linked to a Grade Item cannot hide genuine missing
+    # or unresolved grading evidence from another work on that same item.
+    applicable = tuple(
+        signal for signal in signals
+        if not (
+            signal.state == "not_applicable"
+            and signal.reason_code.startswith("academic_use_")
+        )
+    )
+    present = {signal.state for signal in (applicable or signals)}
     for state in CONVENTIONAL_GRADE_STATE_PRECEDENCE:
         if state in present:
             return state

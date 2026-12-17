@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 from pds_core.academic_periods import AcademicPeriodRef
+from pds_core.academic_work_registrations import AcademicWorkRegistration
 from pds_core.routing_models import ModuleWorkRef
 
 import meridian.conventional_grade_assembly as assembly
@@ -42,6 +43,23 @@ NOW = datetime(2026, 9, 10, 12, tzinfo=UTC)
 
 def _work(work_id: str = "work_001") -> ModuleWorkRef:
     return ModuleWorkRef(module_id="scoreform", class_id=CLASS_ID, work_id=work_id)
+
+
+def _current_registration(work: ModuleWorkRef) -> AcademicWorkRegistration:
+    return AcademicWorkRegistration(
+        schema_version="1",
+        record_type="academic_work_registration",
+        work=work,
+        registration_revision=1,
+        producer_contract_version="1",
+        title="Fictional assessment",
+        work_kind="assessment",
+        academic_intent="formative",
+        lifecycle="active",
+        created_at=NOW,
+        updated_at=NOW,
+        source_records=(),
+    )
 
 
 def _participation() -> GradePolicyItemParticipation:
@@ -218,6 +236,11 @@ def test_exact_target_membership_missing_evidence_stays_missing(
     stored = _stored_membership()
     monkeypatch.setattr(
         assembly,
+        "load_current_academic_work_registration",
+        lambda _root, work: _current_registration(work),
+    )
+    monkeypatch.setattr(
+        assembly,
         "list_grade_item_membership_work_refs",
         lambda *_args: (_work(),),
     )
@@ -338,6 +361,11 @@ def test_exact_membership_without_authorized_material_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stored = _stored_membership()
+    monkeypatch.setattr(
+        assembly,
+        "load_current_academic_work_registration",
+        lambda _root, work: _current_registration(work),
+    )
     monkeypatch.setattr(
         assembly,
         "list_grade_item_membership_work_refs",
