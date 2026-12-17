@@ -18,6 +18,7 @@ from pds_core.routing_models import ModuleWorkRef, RoutingModelError
 from pds_core.workspace import WorkspaceRootError, resolve_workspace_root
 
 from meridian.academic_period_calculation_assembly_workflow import (
+    AcademicPeriodCalculationAssemblyDependencyError,
     AcademicPeriodCalculationAssemblyError,
     AcademicPeriodCalculationCandidateSpec,
     AcademicPeriodMembershipSpec,
@@ -34,6 +35,7 @@ from meridian.academic_period_proficiency_explanation import (
 )
 from meridian.academic_period_result_persistence_workflow import (
     AcademicPeriodResultPersistenceError,
+    AcademicPeriodResultPersistenceStaleError,
     AcademicPeriodResultPersistencePreview,
     AcademicPeriodResultPersistenceWorkflowResult,
     commit_academic_period_result_persistence_preview,
@@ -41,6 +43,7 @@ from meridian.academic_period_result_persistence_workflow import (
 )
 from meridian.academic_period_result_selection_workflow import (
     AcademicPeriodResultSelectionError,
+    AcademicPeriodResultSelectionStaleError,
     AcademicPeriodResultSelectionPreview,
     AcademicPeriodResultSelectionWorkflowResult,
     commit_academic_period_result_selection_preview,
@@ -61,6 +64,7 @@ from meridian.calculation_result_persistence_workflow import (
 )
 from meridian.calculation_result_selection_workflow import (
     CalculationResultSelectionError,
+    CalculationResultSelectionStaleError,
     CalculationResultSelectionPreview,
     CalculationResultSelectionWorkflowResult,
     commit_calculation_result_selection_preview,
@@ -97,6 +101,7 @@ from meridian.menu_ui import (
     read_choice,
     write_lines,
 )
+from meridian.period_use_reconstruction import require_scoped_period_use
 from meridian.planning_signal_workflow import (
     PlanningSignalWorkflowError,
     project_planning_signal_readiness,
@@ -106,6 +111,11 @@ from meridian.proficiency_mapping import (
     ProficiencyScaleReference,
 )
 from meridian.projection_cache import ProjectionCacheError
+from meridian.standard_use_reconstruction import (
+    ReviewedStandardUseChangedError,
+    StandardUseAuthorizationScope,
+    require_scoped_saved_standard_use,
+)
 from meridian.standards_evidence_storage import (
     StandardAggregationCandidateBinding,
 )
@@ -277,6 +287,7 @@ class GradeItemProficiencyActionDependencies:
     persistence_committer: GradeItemPersistenceCommitter
     selection_previewer: GradeItemSelectionPreviewer
     selection_committer: GradeItemSelectionCommitter
+    require_live_selection_scope: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,6 +298,7 @@ class AcademicPeriodProficiencyActionDependencies:
     persistence_committer: AcademicPeriodPersistenceCommitter
     selection_previewer: AcademicPeriodSelectionPreviewer
     selection_committer: AcademicPeriodSelectionCommitter
+    diagnostics: DiagnosticsDependencies | None = None
 
 
 def _level_label(
@@ -567,6 +579,7 @@ def default_grade_item_proficiency_action_dependencies(
         persistence_committer=commit,
         selection_previewer=preview_calculation_result_selection,
         selection_committer=commit_calculation_result_selection_preview,
+        require_live_selection_scope=True,
     )
 
 
@@ -584,7 +597,9 @@ def _preview_academic_period_result_persistence(
     )
 
 
-def default_academic_period_proficiency_action_dependencies() -> (
+def default_academic_period_proficiency_action_dependencies(
+    *, diagnostics: DiagnosticsDependencies | None = None
+) -> (
     AcademicPeriodProficiencyActionDependencies
 ):
     return AcademicPeriodProficiencyActionDependencies(
@@ -594,6 +609,7 @@ def default_academic_period_proficiency_action_dependencies() -> (
         persistence_committer=commit_academic_period_result_persistence_preview,
         selection_previewer=preview_academic_period_result_selection,
         selection_committer=commit_academic_period_result_selection_preview,
+        diagnostics=diagnostics or default_diagnostics_dependencies(),
     )
 
 
@@ -953,6 +969,23 @@ def _student_scope(raw: str, student_id: str) -> tuple[str, ...]:
     if len(set(values)) != len(values):
         raise ValueError("authorization Student IDs must not contain duplicates")
     return tuple(sorted(values))
+
+
+def _read_use_scope(
+    input_fn: InputFunction, student_id: str
+) -> StandardUseAuthorizationScope:
+    purpose = read_choice(input_fn, "Authorization purpose ID: ").strip()
+    choice = read_choice(
+        input_fn,
+        "Authorization scope (blank for target student; WHOLE WORK for all): ",
+    ).strip()
+    if choice == "WHOLE WORK":
+        students: tuple[str, ...] = ()
+    elif not choice or choice == student_id:
+        students = (student_id,)
+    else:
+        raise ValueError("Choose the target student or explicitly request whole work.")
+    return StandardUseAuthorizationScope(purpose, students)
 
 
 def _mapping_profile(
@@ -1359,8 +1392,25 @@ def _select_grade_item_result(
         return
 
     try:
-        result = actions.selection_committer(root, preview)
-    except CalculationResultSelectionError as error:
+        if actions.require_live_selection_scope:
+            scope = _read_use_scope(input_fn, student_id)
+
+            def check_currentness() -> None:
+                try:
+                    require_scoped_saved_standard_use(
+                        root, preview.target.snapshot,
+                        scope=scope, diagnostics=actions.diagnostics,
+                    )
+                except ReviewedStandardUseChangedError as error:
+                    raise CalculationResultSelectionStaleError(str(error)) from error
+
+            # Production route uses the locked canonical selector callback.
+            result = commit_calculation_result_selection_preview(
+                root, preview, currentness_check=check_currentness
+            )
+        else:
+            result = actions.selection_committer(root, preview)
+    except (CalculationResultSelectionError, ValueError) as error:
         write_lines(
             output,
             "",
@@ -1397,7 +1447,9 @@ def _academic_period_calculation_request(
     actions: AcademicPeriodProficiencyActionDependencies,
     input_fn: InputFunction,
     output: TextIO,
-) -> tuple[Path, BoundedAcademicPeriodCalculationPreview] | None:
+) -> tuple[
+    Path, BoundedAcademicPeriodCalculationPreview, StandardUseAuthorizationScope | None
+] | None:
     class_id = read_choice(input_fn, "Class ID (blank to cancel): ")
     if not class_id:
         return None
@@ -1519,7 +1571,18 @@ def _academic_period_calculation_request(
         tuple(candidates),
         policy_reference,
     )
-    return root, preview
+    scope = None
+    if actions.diagnostics is not None:
+        scope = _read_use_scope(input_fn, student_id)
+        try:
+            require_scoped_period_use(
+                root, preview.inputs, scope=scope, diagnostics=actions.diagnostics
+            )
+        except ReviewedStandardUseChangedError as error:
+            raise AcademicPeriodCalculationAssemblyDependencyError(
+                str(error)
+            ) from error
+    return root, preview, scope
 
 
 def _show_academic_period_calculation_preview(
@@ -1579,7 +1642,7 @@ def _preview_academic_period_calculation(
         )
         if loaded is None:
             return
-        _root, preview = loaded
+        _root, preview, _scope = loaded
     except (
         WorkspaceRootError,
         AcademicPeriodValidationError,
@@ -1625,7 +1688,7 @@ def _write_academic_period_result(
         )
         if loaded is None:
             return
-        root, reviewed = loaded
+        root, reviewed, scope = loaded
         actor_id = read_choice(input_fn, "Teacher actor ID: ")
         preview = actions.persistence_previewer(
             root,
@@ -1687,7 +1750,26 @@ def _write_academic_period_result(
         return
 
     try:
-        result = actions.persistence_committer(root, preview)
+        diagnostics = actions.diagnostics
+        if diagnostics is not None and scope is not None:
+            active_scope = scope
+
+            def check_currentness() -> None:
+                try:
+                    require_scoped_period_use(
+                        root, preview.candidate.inputs,
+                        scope=active_scope, diagnostics=diagnostics,
+                    )
+                except ReviewedStandardUseChangedError as error:
+                    raise AcademicPeriodResultPersistenceStaleError(
+                        str(error)
+                    ) from error
+
+            result = commit_academic_period_result_persistence_preview(
+                root, preview, currentness_check=check_currentness
+            )
+        else:
+            result = actions.persistence_committer(root, preview)
     except AcademicPeriodResultPersistenceError as error:
         write_lines(
             output,
@@ -1793,8 +1875,27 @@ def _select_academic_period_result(
         return
 
     try:
-        result = actions.selection_committer(root, preview)
-    except AcademicPeriodResultSelectionError as error:
+        diagnostics = actions.diagnostics
+        if diagnostics is not None:
+            scope = _read_use_scope(input_fn, student_id)
+
+            def check_currentness() -> None:
+                try:
+                    require_scoped_period_use(
+                        root, preview.target.snapshot.inputs,
+                        scope=scope, diagnostics=diagnostics,
+                    )
+                except ReviewedStandardUseChangedError as error:
+                    raise AcademicPeriodResultSelectionStaleError(
+                        str(error)
+                    ) from error
+
+            result = commit_academic_period_result_selection_preview(
+                root, preview, currentness_check=check_currentness
+            )
+        else:
+            result = actions.selection_committer(root, preview)
+    except (AcademicPeriodResultSelectionError, ValueError) as error:
         write_lines(
             output,
             "",
@@ -1833,7 +1934,9 @@ def run_proficiency_menu(
     )
     period_actions = (
         period_action_dependencies
-        or default_academic_period_proficiency_action_dependencies()
+        or default_academic_period_proficiency_action_dependencies(
+            diagnostics=actions.diagnostics
+        )
     )
     while True:
         clear_fn()

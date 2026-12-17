@@ -246,3 +246,47 @@ def require_reviewed_standard_use(
         raise ReviewedStandardUseChangedError(
             "Evidence access or calculation inputs changed. Review and recalculate."
         )
+
+
+
+@dataclass(frozen=True, slots=True)
+class StandardUseAuthorizationScope:
+    """Explicitly requested live authorization, not recovered from history."""
+
+    purpose_id: str
+    requested_student_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.purpose_id.strip():
+            raise ValueError("An authorization purpose is required.")
+
+
+def require_scoped_saved_standard_use(
+    workspace_root: str | Path,
+    result: StandardProficiencyResultSnapshot,
+    *,
+    scope: StandardUseAuthorizationScope,
+    diagnostics: DiagnosticsDependencies,
+) -> None:
+    """Use saved references as a comparison, not a permission grant.
+
+    Independent selected-association coverage is checked after fresh cache
+    authorization. No absent mapping is guessed; no scope is widened.
+    """
+    candidates = tuple(
+        CurrentStandardUseCandidate(entry.source, entry.mapping_profile_reference)
+        for entry in result.inputs.entries
+    )
+    freshness = assess_bounded_saved_standard_use(
+        workspace_root,
+        result,
+        candidates,
+        authorization_purpose_id=scope.purpose_id,
+        requested_student_ids=scope.requested_student_ids,
+        diagnostics=diagnostics,
+    )
+    if freshness.status != "current":
+        raise ReviewedStandardUseChangedError(
+            "Current evidence access or calculation basis could not be verified. "
+            "Review and recalculate before continuing."
+        )

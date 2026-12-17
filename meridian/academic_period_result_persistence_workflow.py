@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -170,6 +171,8 @@ def preview_academic_period_result_persistence(
 def commit_academic_period_result_persistence_preview(
     workspace_root: str | Path,
     preview: AcademicPeriodResultPersistencePreview,
+    *,
+    currentness_check: Callable[[], object] | None = None,
 ) -> AcademicPeriodResultPersistenceWorkflowResult:
     """Live-revalidate exact #35 calculation, then write only that snapshot."""
     if not isinstance(preview, AcademicPeriodResultPersistencePreview):
@@ -178,6 +181,8 @@ def commit_academic_period_result_persistence_preview(
         )
 
     reviewed = preview.reviewed
+    if currentness_check is not None:
+        currentness_check()
     try:
         fresh = build_bounded_academic_period_calculation_preview(
             workspace_root,
@@ -237,10 +242,16 @@ def commit_academic_period_result_persistence_preview(
         )
 
     try:
-        write_result = write_academic_period_proficiency_result_revision(
-            workspace_root,
-            preview.candidate,
-        )
+        if currentness_check is None:
+            write_result = write_academic_period_proficiency_result_revision(
+                workspace_root, preview.candidate
+            )
+        else:
+            write_result = write_academic_period_proficiency_result_revision(
+                workspace_root,
+                preview.candidate,
+                currentness_check=currentness_check,
+            )
         selected_after = get_current_academic_period_proficiency_result_revision(
             workspace_root,
             preview.candidate.class_id,

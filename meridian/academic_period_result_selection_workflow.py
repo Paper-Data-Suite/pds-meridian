@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -212,6 +213,8 @@ def preview_academic_period_result_selection(
 def commit_academic_period_result_selection_preview(
     workspace_root: str | Path,
     preview: AcademicPeriodResultSelectionPreview,
+    *,
+    currentness_check: Callable[[], object] | None = None,
 ) -> AcademicPeriodResultSelectionWorkflowResult:
     """Live-revalidate exact #35 target/history, then mutate only selection."""
     if not isinstance(preview, AcademicPeriodResultSelectionPreview):
@@ -257,16 +260,29 @@ def commit_academic_period_result_selection_preview(
         )
 
     try:
-        result = select_academic_period_proficiency_result_revision(
-            workspace_root,
-            preview.class_id,
-            preview.school_year,
-            preview.period_id,
-            preview.student_id,
-            preview.standard_id,
-            preview.target_revision,
-            expected_current_result_revision=(preview.expected_current_result_revision),
-        )
+        if currentness_check is None:
+            result = select_academic_period_proficiency_result_revision(
+                workspace_root,
+                preview.class_id,
+                preview.school_year,
+                preview.period_id,
+                preview.student_id,
+                preview.standard_id,
+                preview.target_revision,
+                expected_current_result_revision=(preview.expected_current_result_revision),
+            )
+        else:
+            result = select_academic_period_proficiency_result_revision(
+                workspace_root,
+                preview.class_id,
+                preview.school_year,
+                preview.period_id,
+                preview.student_id,
+                preview.standard_id,
+                preview.target_revision,
+                expected_current_result_revision=preview.expected_current_result_revision,
+                currentness_check=currentness_check,
+            )
     except AcademicPeriodProficiencyStorageConflictError as error:
         raise AcademicPeriodResultSelectionStaleError(str(error)) from error
     except AcademicPeriodProficiencyStorageError as error:

@@ -968,6 +968,8 @@ def academic_period_proficiency_result_revision_relative_path(
 def write_academic_period_proficiency_result_revision(
     workspace_root: str | Path,
     snapshot: AcademicPeriodProficiencyResultSnapshot,
+    *,
+    currentness_check: Callable[[], object] | None = None,
 ) -> AcademicPeriodProficiencyResultWriteResult:
     """Persist one immutable #35 result revision without selecting it."""
 
@@ -1096,6 +1098,8 @@ def write_academic_period_proficiency_result_revision(
                     str(error)
                 ) from error
 
+        if currentness_check is not None:
+            currentness_check()
         _write_result_revision_pair(
             target,
             digest_target,
@@ -1568,6 +1572,7 @@ def select_academic_period_proficiency_result_revision(
     result_revision: int,
     *,
     expected_current_result_revision: int | None,
+    currentness_check: Callable[[], object] | None = None,
 ) -> AcademicPeriodProficiencyResultSelectionResult:
     """Explicitly select one exact persisted #35 result revision with CAS."""
 
@@ -1610,6 +1615,8 @@ def select_academic_period_proficiency_result_revision(
                 "does not match stored selection."
             )
 
+        if currentness_check is not None:
+            currentness_check()
         pointer = _result_pointer(target)
         if current == pointer:
             return AcademicPeriodProficiencyResultSelectionResult(
