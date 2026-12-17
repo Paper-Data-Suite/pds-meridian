@@ -952,7 +952,28 @@ def _assemble_available_work(
     grade_scope_excluded_points: set[EvidenceSourceReference] = set()
 
     for snapshot in snapshots:
-        if snapshot.current_context.referenced_registration != registration:
+        scope = snapshot.stored.snapshot.authorization
+        if (
+            not snapshot.cache_read_authorization.allowed
+            or not snapshot.current_projection_authorization.allowed
+            or not snapshot.assessment.reusable_for_current_use
+            or snapshot.current_context.canonical_state != "current_selectable"
+            or (
+                scope.requested_student_ids
+                and student_id not in scope.requested_student_ids
+            )
+        ):
+            signals.append(
+                _StateSignal(
+                    "unresolved", "academic_use_authorization_unverified",
+                    (membership_ref,), True,
+                )
+            )
+            continue
+        if (
+            snapshot.current_context.referenced_registration != registration
+            or snapshot.current_context.current_registration != registration
+        ):
             signals.append(
                 _StateSignal(
                     "unresolved", "academic_use_publication_registration_changed",

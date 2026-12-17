@@ -373,6 +373,7 @@ def validate_wheel(path: str | Path) -> None:
         "meridian/grade_policy_activation_storage.py",
         "meridian/conventional_grade.py",
         "meridian/conventional_grade_assembly.py",
+        "meridian/conventional_use_freshness.py",
         "meridian/conventional_grade_storage.py",
         "meridian/standards_grade.py",
         "meridian/standards_grade_profile.py",

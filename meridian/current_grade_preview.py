@@ -20,6 +20,7 @@ from meridian.conventional_grade import (
     assess_conventional_grade_result_freshness,
     conventional_grade_calculation_input_sha256,
 )
+from meridian.conventional_use_freshness import saved_conventional_use_basis_changed
 from meridian.conventional_grade_assembly import (
     ConventionalGradeAssemblyError,
     ConventionalGradeWorkEvidenceSpec,
@@ -266,6 +267,10 @@ def _capture_conventional_state(
             stored.snapshot,
             assembly.inputs,
         )
+        use_basis_changed = (
+            freshness.status == "current"
+            and saved_conventional_use_basis_changed(root, stored.snapshot.inputs)
+        )
     except ConventionalGradeAssemblyError as error:
         raise GradePreviewSourceError(
             f"Current conventional Grade basis could not be resolved: {error}"
@@ -287,8 +292,10 @@ def _capture_conventional_state(
                 else None
             ),
         ),
-        freshness_status=freshness.status,
-        freshness_reasons=tuple(freshness.reasons),
+        freshness_status="stale" if use_basis_changed else freshness.status,
+        freshness_reasons=(
+            ("inputs_changed",) if use_basis_changed else tuple(freshness.reasons)
+        ),
     )
     witness = _finish_current_witness(
         root,
@@ -406,6 +413,10 @@ def _capture_hybrid_state(
             stored.snapshot,
             assembly.inputs,
         )
+        use_basis_changed = (
+            freshness.status == "current"
+            and saved_conventional_use_basis_changed(root, stored.snapshot.inputs.conventional)
+        )
     except HybridGradeAssemblyError as error:
         raise GradePreviewSourceError(
             f"Current hybrid Grade basis could not be resolved: {error}"
@@ -427,8 +438,10 @@ def _capture_hybrid_state(
                 else None
             ),
         ),
-        freshness_status=freshness.status,
-        freshness_reasons=tuple(freshness.reasons),
+        freshness_status="stale" if use_basis_changed else freshness.status,
+        freshness_reasons=(
+            ("inputs_changed",) if use_basis_changed else tuple(freshness.reasons)
+        ),
     )
     witness = _finish_current_witness(
         root,

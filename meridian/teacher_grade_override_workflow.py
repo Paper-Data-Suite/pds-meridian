@@ -25,6 +25,7 @@ from meridian.conventional_grade import (
     ConventionalGradeValidationError,
     assess_conventional_grade_result_freshness,
 )
+from meridian.conventional_use_freshness import saved_conventional_use_basis_changed
 from meridian.conventional_grade_assembly import (
     ConventionalGradeAssemblyError,
     ConventionalGradeWorkEvidenceSpec,
@@ -531,6 +532,17 @@ def resolve_selected_teacher_grade_override_source(
                 conventional_stored.snapshot,
                 conventional_assembly.inputs,
             )
+            if (
+                conventional_freshness.status == "current"
+                and saved_conventional_use_basis_changed(
+                    workspace_root, conventional_stored.snapshot.inputs
+                )
+            ):
+                return TeacherGradeOverrideSelectedSource(
+                    source=source,
+                    freshness_status="stale",
+                    freshness_reasons=("inputs_changed",),
+                )
             return TeacherGradeOverrideSelectedSource(
                 source=source,
                 freshness_status=conventional_freshness.status,
@@ -609,6 +621,17 @@ def resolve_selected_teacher_grade_override_source(
                 hybrid_stored.snapshot,
                 hybrid_assembly.inputs,
             )
+            if (
+                hybrid_freshness.status == "current"
+                and saved_conventional_use_basis_changed(
+                    workspace_root, hybrid_stored.snapshot.inputs.conventional
+                )
+            ):
+                return TeacherGradeOverrideSelectedSource(
+                    source=source,
+                    freshness_status="stale",
+                    freshness_reasons=("inputs_changed",),
+                )
             return TeacherGradeOverrideSelectedSource(
                 source=source,
                 freshness_status=hybrid_freshness.status,
