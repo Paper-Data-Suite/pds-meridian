@@ -201,6 +201,11 @@ class BatchEligibilityProgressStore:
             raise BatchEligibilityProgressError("Source is not a reviewed action.")
         if len(plan.items) > _MAX_LINKS:
             raise BatchEligibilityProgressError("Unbounded batch progress.")
+        if (
+            plan.policy.policy_id.startswith("teacher_use_")
+            and item.reviewed_candidate_sha256 is None
+        ):
+            raise BatchEligibilityProgressError("Missing reviewed candidate digest.")
         return self._directory(plan, create=create) / f"{_item_digest(item)}.json"
 
     def _read(
@@ -241,9 +246,10 @@ class BatchEligibilityProgressStore:
             item
         ):
             raise BatchEligibilityProgressError("Progress link identity mismatch.")
-        if (
-            item.reviewed_candidate_sha256 is not None
-            and link.target_sha256 != item.reviewed_candidate_sha256
+        if item.reviewed_candidate_sha256 is not None and (
+            link.target_sha256 != item.reviewed_candidate_sha256
+            or link.expected_current_revision != item.witness.selected_revision
+            or link.expected_current_sha256 != item.witness.selected_sha256
         ):
             raise BatchEligibilityProgressError("Reviewed candidate digest differs.")
         return link

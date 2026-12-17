@@ -182,6 +182,10 @@ def _validate_plan(plan: BatchEligibilityReviewPlan) -> None:
             or item.witness.source != source
             or item.witness.membership_sha256 != plan.membership_sha256
             or item.witness.membership_revision != plan.membership_revision
+            or (
+                plan.policy.policy_id.startswith("teacher_use_")
+                and item.reviewed_candidate_sha256 is None
+            )
         ):
             raise BatchEligibilityRecoveryError("Selected provenance differs.")
 
@@ -319,6 +323,10 @@ def _revalidate_link_receipt(
         or target.candidate_sha256 != link.target_sha256
         or target.expected_current_revision != link.expected_current_revision
         or target.expected_current_sha256 != link.expected_current_sha256
+        or (
+            item.reviewed_candidate_sha256 is not None
+            and target.candidate_sha256 != item.reviewed_candidate_sha256
+        )
     ):
         raise BatchEligibilityRecoveryError("Sealed #122 receipt intent diverged.")
     return link, receipts, receipt
@@ -348,6 +356,13 @@ def resume_sealed_eligibility_batch(
             tuple(_unsealed_item(item) for item in plan.items),
             stopped=True,
             stop_reason="cancelled_without_io",
+        )
+    if plan.policy.policy_id.startswith("teacher_use_") or any(
+        item.reviewed_candidate_sha256 is not None for item in plan.items
+    ):
+        # #132 resume cannot be enabled independently of consumer enforcement.
+        raise BatchEligibilityRecoveryError(
+            "Explicit assessment use is not ready for selection recovery."
         )
     report = reconcile_sealed_eligibility_batch(
         workspace_root,

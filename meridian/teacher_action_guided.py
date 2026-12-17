@@ -585,8 +585,16 @@ def prepare_eligibility_action(
     authoring: NewEvidenceEligibilityAuthoringPreview,
     actor: TeacherActionActor,
     dependencies: GuidedEligibilityDependencies,
+    *,
+    reviewed_candidate_sha256: str | None = None,
+    reviewed_selected_sha256: str | None = None,
 ) -> PreparedGuidedAction:
-    """Bind one teacher-chosen eligibility decision and authorized projection."""
+    """Bind one teacher-chosen eligibility decision and authorized projection.
+
+    An exact #132 proposal additionally binds the candidate and previous
+    selected bytes, not just the selected revision. The activation
+    interlock remains authoritative for use-specific decisions.
+    """
     root = _root(root)
     candidate = authoring.decision
     require_use_policy_activation_ready(candidate)
@@ -594,6 +602,10 @@ def prepare_eligibility_action(
     if candidate.actor.actor_id != actor.actor_id or candidate.actor.kind != "teacher":
         raise TeacherActionConflictError("Eligibility actor differs from review.")
     digest = _sha(evidence_eligibility_decision_to_json_bytes(candidate))
+    if reviewed_candidate_sha256 is not None and digest != reviewed_candidate_sha256:
+        raise TeacherActionConflictError("Reviewed eligibility candidate changed.")
+    if reviewed_candidate_sha256 is None and reviewed_selected_sha256 is not None:
+        raise TeacherActionConflictError("Missing reviewed candidate binding.")
     membership = load_current_grade_item_membership_decision(
         root,
         class_id,
@@ -614,7 +626,10 @@ def prepare_eligibility_action(
     previous = load_current_evidence_eligibility_decision(root, class_id, gi, source)
     previous_rev = None if previous is None else previous.decision.eligibility_revision
     previous_sha = None if previous is None else previous.decision_sha256
-    if previous_rev != authoring.selected_revision:
+    if previous_rev != authoring.selected_revision or (
+        reviewed_candidate_sha256 is not None
+        and previous_sha != reviewed_selected_sha256
+    ):
         raise TeacherActionConflictError("Eligibility selection changed since review.")
 
     def validate() -> None:
